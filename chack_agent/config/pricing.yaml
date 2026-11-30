@@ -250,7 +250,7 @@ models:
     cache_read: 0.00686
     output: 0.6468
   deepseek/deepseek-v4-pro:
-    input: 0.89
+    input: 0.888188
     cache_read: 0.2
     output: 1.5069
   deepseek/deepseek-v4-pro-0813:
@@ -754,10 +754,6 @@ models:
     input: 0.3
     cache_read: 0.3
     output: 2.5
-  moonshotai/kimi-k2:
-    input: 0.57
-    cache_read: 0.57
-    output: 2.3
   moonshotai/kimi-k2-0905:
     input: 0.6
     cache_read: 0.6
@@ -846,13 +842,9 @@ models:
     input: 0
     cache_read: 0
     output: 0
-  nvidia/nemotron-3.5-content-safety:
-    input: 0.2
-    cache_read: 0.2
-    output: 0.2
   nvidia/nemotron-3.5-lightning:
-    input: 0.05
-    cache_read: 0.01
+    input: 0.07
+    cache_read: 0.04
     output: 0.2
   nvidia/nemotron-3.5-lightning:free:
     input: 0
@@ -1401,9 +1393,9 @@ models:
     cache_read: 0.3
     output: 3.6
   qwen/qwen3.5-9b:
-    input: 0.085
-    cache_read: 0.0765
-    output: 0.125
+    input: 0.077
+    cache_read: 0.069
+    output: 0.113
   qwen/qwen3.5-flash-02-23:
     input: 0.065
     cache_read: 0.065
@@ -1724,9 +1716,9 @@ models:
     cache_read: 0.05
     output: 0.9
   z-ai/glm-4.7:
-    input: 0.6
-    cache_read: 0.11
-    output: 2.2
+    input: 0.4
+    cache_read: 0.08
+    output: 1.75
   z-ai/glm-4.7-flash:
     input: 0.0605
     cache_read: 0.0605
@@ -1756,9 +1748,9 @@ models:
     cache_read: 0.0689
     output: 1.4
   z-ai/glm-5.3-flash:
-    input: 0.15
-    cache_read: 0.03
-    output: 0.5
+    input: 0.105
+    cache_read: 0.02
+    output: 0.34
   z-ai/glm-5.3-flash:batch:
     input: 0.023
     cache_read: 0.009
@@ -1812,9 +1804,9 @@ models:
     cache_read: 0.0999
     output: 5
   ~deepseek/deepseek-v4-flash-latest:
-    input: 0.04532
-    cache_read: 0.001442
-    output: 0.13596
+    input: 0.0456
+    cache_read: 0.035
+    output: 0.27
   ~google/gemini-flash-latest:
     input: 1.5
     cache_read: 0.075
@@ -1862,6 +1854,6 @@ models:
     cache_read: 0.03
     output: 0.0815
   ~z-ai/glm-latest:
-    input: 0.0699
-    cache_read: 0.0689
-    output: 1.4
+    input: 0.0698
+    cache_read: 0.0703
+    output: 1.32
