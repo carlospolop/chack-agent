@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from chack_tools.agents_toolset import AgentsToolset
@@ -31,6 +32,7 @@ from ..llm_gateway import clone_config_for_gateway, gateway_subprocess_env, get_
 from ..output_schema import repair_schema_output
 from ..resume_compaction import ResumeCompactionResult
 from ..thinking_effort import normalize_thinking_effort
+from ..usage_observer import UsageDetails
 from .cli_process import END_OF_OUTPUT, CliLineReader, apply_pinned_exec_cwd, cli_exec_timeout_seconds, prefer_oom_kill
 from .claude_code_backend import _terminate_process_tree
 from .opencode_cli_backend import _role_env, _toolset_kwargs
@@ -97,6 +99,65 @@ def _usage(value: Any) -> dict[str, Any] | None:
         "output_tokens": completion,
         "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
     }
+
+
+def _kimi_wire_positions(home: str):
+    """Snapshot only file positions. Earlier turns are never read or booked again."""
+    root = Path(home).resolve()
+    for path in root.glob("sessions/*/*/agents/*/wire.jsonl"):
+        try:
+            if path.resolve() == path and path.is_file():
+                stat = path.stat()
+                yield path, (stat.st_ino, stat.st_size)
+        except OSError:
+            continue
+
+
+def _kimi_step_usage(home: str, before):
+    """Read usage flushed by Kimi's journal for newly executed steps."""
+    max_record = 262_144
+    seen: set[str] = set()
+    for path, (inode, size) in _kimi_wire_positions(home):
+        previous_inode, offset = before.get(path, (inode, 0))
+        if inode != previous_inode or size <= offset:
+            continue
+        try:
+            with path.open("rb") as wire:
+                wire.seek(offset)
+                while line := wire.readline(max_record + 1):
+                    if len(line) > max_record:
+                        while line and not line.endswith(b"\n"):
+                            line = wire.readline(max_record + 1)
+                        continue
+                    if b'"step.end"' not in line or b'"context.append_loop_event"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if not isinstance(record, dict) or record.get("type") != "context.append_loop_event":
+                        continue
+                    event = record.get("event")
+                    if not isinstance(event, dict) or event.get("type") != "step.end":
+                        continue
+                    ident, usage = event.get("uuid"), event.get("usage")
+                    if not isinstance(ident, str) or not ident or ident in seen or not isinstance(usage, dict):
+                        continue
+                    read = usage.get("inputCacheRead")
+                    other = usage.get("inputOther")
+                    write = usage.get("inputCacheCreation")
+                    output = usage.get("output")
+                    if not all(type(count) is int and count >= 0 for count in (other, write, output)):
+                        continue
+                    if read is not None and (type(read) is not int or read < 0):
+                        continue
+                    seen.add(ident)
+                    yield {
+                        "input_tokens": other + write + (read or 0), "output_tokens": output,
+                        "cache_read_input_tokens": read or 0, "cache_creation_input_tokens": write,
+                    }, read is None
+        except OSError:
+            continue
 
 
 class CodeCliExecutor:
@@ -411,7 +472,8 @@ class CodeCliExecutor:
         return cmd
 
     def _run(self, prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], RawResult]:
-        self._ensure_home()
+        home = self._ensure_home()
+        kimi_positions = dict(_kimi_wire_positions(home)) if self.backend == "kimi" else {}
         env = self._build_env()
         timeout = cli_exec_timeout_seconds(f"CHACK_{self.backend.upper()}_EXEC_TIMEOUT_SECONDS")
         try:
@@ -497,6 +559,9 @@ class CodeCliExecutor:
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
+            if self.backend == "kimi" and not raw:
+                for usage, partial in _kimi_step_usage(home, kimi_positions):
+                    self._record_usage(usage, raw, partial=partial)
         if stopped_after_result and not terminal_error:
             code = 0
         if code != 0 or terminal_error:
@@ -589,18 +654,21 @@ class CodeCliExecutor:
         except Exception:
             pass
 
-    def _record_usage(self, value: Any, raw: list[Any]) -> None:
+    def _record_usage(self, value: Any, raw: list[Any], *, partial: bool = False) -> None:
         usage = _usage(value)
         if usage is None:
             return
         raw.append({"usage": usage})
         details = usage["input_tokens_details"]
+        if self.backend == "qwen" and "cache_creation_input_tokens" not in value:
+            partial = True
         report_live_usage(
             self._model_name,
             prompt_tokens=usage["input_tokens"],
             completion_tokens=usage["output_tokens"],
             cached_prompt_tokens=details["cached_tokens"],
             cache_write_tokens=details["cache_write_tokens"],
+            details=UsageDetails(usage_partial=True) if partial else None,
         )
 
 

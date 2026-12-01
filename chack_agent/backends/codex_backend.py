@@ -35,6 +35,7 @@ from chack_tools.tool_usage_state import effective_max_tools_used
 
 from ..config import ChackConfig
 from ..live_cost_state import LiveCostLimitExceeded, report_live_usage
+from ..usage_observer import UsageDetails
 from ..llm_gateway import GatewayRoute, gateway_subprocess_env, get_gateway_route
 from ..resume_compaction import ResumeCompactionResult
 from ..thinking_effort import codex_thinking_effort, normalize_thinking_effort
@@ -2450,6 +2451,7 @@ class CodexExecutor:
                 completion_tokens=remaining["output_tokens"],
                 cached_prompt_tokens=remaining["cached_input_tokens"],
                 cache_write_tokens=remaining["cache_write_input_tokens"],
+                details=UsageDetails(usage_estimated=True),
             )
         if not output and usage_payload is None and not steps:
             details = "\n".join(error_messages or combined_output_lines).strip() or (

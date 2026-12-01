@@ -74,3 +74,28 @@ def test_a_legitimately_long_answer_reads_as_not_repetitive(caplog):
     message = next(r.getMessage() for r in caplog.records if "ended incomplete" in r.getMessage())
     assert float(message.split("compressed/raw=")[1].split(",")[0]) > 0.1
     assert float(message.split("top repeated line share=")[1]) < 0.01
+
+
+def test_gateway_success_preserves_provider_billing_through_the_sdk():
+    from chack_agent.backends.sdk_run_hooks import LiveUsageHooks
+
+    payload = _incomplete_response("391")
+    payload["status"] = "completed"
+    payload["incomplete_details"] = None
+    payload["usage"].update(cost=0.004, is_byok=True, cost_details={"upstream_inference_cost": 0.021})
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    client = AsyncOpenAI(api_key="x", base_url="https://gateway.invalid/v1",
+                         http_client=httpx.AsyncClient(transport=transport), max_retries=0)
+    agent = Agent(name="math", instructions="Answer arithmetic.", model=_GatewayResponsesModel(model="vendor/model", openai_client=client))
+    observed = []
+    token = set_active_usage_sink(lambda *counts, details: observed.append((counts, details)))
+    try:
+        result = asyncio.run(Runner.run(agent, "What is 17 times 23?", hooks=LiveUsageHooks("vendor/model"),
+                                       run_config=RunConfig(tracing_disabled=True)))
+    finally:
+        reset_active_usage_sink(token)
+
+    assert result.final_output == "391"
+    [(counts, details)] = observed
+    assert counts == ("vendor/model", 1200, 4096, 200, 0)
+    assert (details.provider_cost_usd, details.provider_upstream_cost_usd) == (0.004, 0.021)

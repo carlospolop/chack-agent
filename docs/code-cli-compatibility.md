@@ -61,3 +61,8 @@ its host provides them.
 
 No backend uses a native shell tool for target scanning. Functional smoke
 checks use arithmetic prompts and printf in a local temporary directory.
+
+
+## Usage receipts
+
+Claude records per-message counters from its native stream and uses the terminal aggregate when the stream provides no counters. The stream distinguishes cache-write durations and hosted searches. OpenCode preserves each step's own estimate separately from the Chack catalog estimate. Kimi reads only usage appended to its private session journal during the current invocation. Qwen's terminal stream can omit cache-write counters, so those receipts are marked incomplete when the counter is absent.

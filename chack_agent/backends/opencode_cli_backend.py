@@ -44,6 +44,7 @@ from chack_tools.tool_usage_state import effective_max_tools_used
 
 from ..config import ChackConfig, resolve_api_key_type
 from ..live_cost_state import report_live_usage
+from ..usage_observer import UsageDetails, reported_usd
 from ..llm_gateway import GatewayRoute, gateway_subprocess_env, get_gateway_route
 from ..output_schema import repair_schema_output
 from ..resume_compaction import ResumeCompactionResult
@@ -928,15 +929,18 @@ class OpencodeCliExecutor:
                     if step_texts:
                         answer_texts = list(step_texts)
                     usage = _usage_from_tokens(part.get("tokens"))
+                    cli_cost = reported_usd(part.get("cost"))
                     if usage:
                         raw_responses.append({"usage": usage})
-                        details = usage["input_tokens_details"]
+                    if usage or cli_cost is not None:
+                        usage_details = (usage or {}).get("input_tokens_details", {})
                         report_live_usage(
                             self._model_name,
-                            prompt_tokens=usage["input_tokens"],
-                            completion_tokens=usage["output_tokens"],
-                            cached_prompt_tokens=details["cached_tokens"],
-                            cache_write_tokens=details["cache_write_tokens"],
+                            prompt_tokens=(usage or {}).get("input_tokens", 0),
+                            completion_tokens=(usage or {}).get("output_tokens", 0),
+                            cached_prompt_tokens=usage_details.get("cached_tokens", 0),
+                            cache_write_tokens=usage_details.get("cache_write_tokens", 0),
+                            details=UsageDetails(cli_estimated_cost_usd=cli_cost, usage_partial=usage is None),
                         )
                 elif event_type == "error":
                     error_text = self._error_text(event.get("error"))

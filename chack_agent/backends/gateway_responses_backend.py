@@ -9,7 +9,7 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
 
 from openai import AsyncOpenAI, APIStatusError, BadRequestError, RateLimitError
@@ -349,6 +349,8 @@ class _GatewayResponsesModel(OpenAIResponsesModel):
         prompt=None,
     ):
         output_schema = _schema_for_request(output_schema, tools, handoffs)
+        if hasattr(model_settings, "preserve_raw_usage"):
+            model_settings = replace(model_settings, preserve_raw_usage=True)
         prepared_input = self._prepare_input_items(input, previous_response_id)
         try:
             response = await self._get_response_with_retries(

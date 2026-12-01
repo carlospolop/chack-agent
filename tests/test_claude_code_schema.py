@@ -3,7 +3,9 @@ import json
 import io
 import os
 import pathlib
+import subprocess
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from datetime import datetime, timezone
@@ -168,6 +170,45 @@ def test_claude_sends_large_prompt_via_stdin(monkeypatch, tmp_path) -> None:
     assert output == "ok"
     assert prompt not in captured["command"]
     assert captured["stdin"] == prompt
+
+
+def test_claude_stream_counts_each_model_and_does_not_repeat_terminal_totals(tmp_path, monkeypatch):
+    from chack_agent.live_cost_state import reset_active_usage_sink, set_active_usage_sink
+
+    events = []
+    for model, search in (("claude-sonnet", 0), ("claude-haiku", 2)):
+        events.extend({"type": "stream_event", "event": event} for event in (
+            {"type": "message_start", "message": {"id": model, "model": model, "usage": {
+                "input_tokens": 130, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 10,
+                "cache_creation": {"ephemeral_1h_input_tokens": 4}, "output_tokens": 1,
+            }}},
+            {"type": "message_delta", "usage": {"output_tokens": 10, "server_tool_use": {"web_search_requests": search}}},
+            {"type": "message_stop"},
+        ))
+    events.append({"type": "result", "subtype": "success", "result": "391", "total_cost_usd": 0.058,
+                   "usage": {"input_tokens": 260, "output_tokens": 20}})
+    process = SimpleNamespace(pid=999999, stdin=io.StringIO(), stdout=io.StringIO(
+        "".join(json.dumps(event) + "\n" for event in events)), poll=lambda: 0, wait=lambda: 0)
+    executor = _build_executor("")
+    executor._claude_home = str(tmp_path)
+    popen = subprocess.Popen
+    monkeypatch.setattr("chack_agent.backends.claude_code_backend.subprocess.Popen",
+                        lambda command, **kwargs: process if "--output-format" in command else popen(command, **kwargs))
+    seen = []
+    active = set_active_usage_sink(lambda *counts, details: seen.append((counts, details)))
+    try:
+        answer, _, raw = executor._run_claude_once("What is 17 times 23?")
+    finally:
+        reset_active_usage_sink(active)
+
+    assert answer == "391"
+    assert sum(entry["usage"]["input_tokens"] for entry in raw.raw_responses) == 340
+    assert [item[0] for item in seen[:2]] == [
+        ("claude-sonnet", 170, 10, 30, 10), ("claude-haiku", 170, 10, 30, 10),
+    ]
+    assert [item[1].web_search_requests for item in seen[:2]] == [0, 2]
+    assert [item[1].cache_write_1h_tokens for item in seen[:2]] == [4, 4]
+    assert seen[2][1].cli_estimated_cost_usd == 0.058
 
 
 def test_claude_command_omits_json_schema_when_unconfigured() -> None:

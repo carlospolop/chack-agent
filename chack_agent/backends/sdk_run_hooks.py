@@ -15,6 +15,7 @@ from agents import RunHooks
 from chack_tools.cancellation import raise_if_cancelled
 
 from ..live_cost_state import report_live_usage
+from ..usage_observer import UsageDetails, reported_usd
 
 REPORTED_RESPONSES_ATTR = "_chack_reported_responses"
 
@@ -43,15 +44,31 @@ def response_usage(response: Any) -> Optional[tuple[int, int, int, int]]:
     )
 
 
+def _field(value: Any, name: str) -> Any:
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
+
+
 def report_response(model_name: str, response: Any) -> Optional[tuple[int, int, int, int]]:
+    usage_data = _field(response, "raw_usage") or _field(response, "usage")
+    is_byok = _field(usage_data, "is_byok")
+    provider_cost = reported_usd(_field(usage_data, "cost")) if isinstance(is_byok, bool) else None
+    upstream = None
+    if is_byok is True:
+        upstream = reported_usd(_field(_field(usage_data, "cost_details"), "upstream_inference_cost"))
     tokens = response_usage(response)
-    if tokens is not None:
+    if tokens is not None or provider_cost is not None or upstream is not None:
+        prompt, completion, cached, cache_write = tokens or (0, 0, 0, 0)
+        details = None
+        if provider_cost is not None or upstream is not None:
+            details = UsageDetails(provider_cost_usd=provider_cost, provider_upstream_cost_usd=upstream,
+                                   usage_partial=not any((prompt, completion)))
         report_live_usage(
-            model_name,
-            prompt_tokens=tokens[0],
-            completion_tokens=tokens[1],
-            cached_prompt_tokens=tokens[2],
-            cache_write_tokens=tokens[3],
+            str(_field(response, "model") or model_name),
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            cached_prompt_tokens=cached,
+            cache_write_tokens=cache_write,
+            details=details,
         )
     return tokens
 

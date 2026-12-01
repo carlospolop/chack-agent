@@ -43,7 +43,16 @@ def fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "{'name':'mcp__chack_tools__exec','arguments':'{\"command\":\"printf OK\"}'}}]})\n"
         " emit({'role':'tool','tool_call_id':'call-1','content':'OK'})\n"
         " emit({'role':'assistant','content':os.environ.get('FAKE_CONTENT','OK')})\n"
-        " emit({'role':'meta','type':'system.usage','usage':{'input_tokens':12,'output_tokens':2}})\n"
+        " if os.environ.get('FAKE_KIMI_WIRE'):\n"
+        "  from pathlib import Path\n"
+        "  wire = Path(os.environ['KIMI_CODE_HOME']) / 'sessions/workspace/session_test/agents/main/wire.jsonl'\n"
+        "  wire.parent.mkdir(parents=True, exist_ok=True)\n"
+        "  n = len(open(os.environ['FAKE_CALLS']).read().splitlines())\n"
+        "  with wire.open('a') as log:\n"
+        "   log.write(json.dumps({'type':'context.append_loop_event','event':{'type':'step.end','uuid':str(n),"
+        "'usage':{'inputOther':12*n,'inputCacheRead':6,'inputCacheCreation':4,'output':2}}})+'\\n')\n"
+        " else:\n"
+        "  emit({'role':'meta','type':'system.usage','usage':{'input_tokens':12,'output_tokens':2}})\n"
         " emit({'role':'meta','type':'session.resume_hint','session_id':'session_test'})\n"
         "else:\n"
         " emit({'type':'system','subtype':'init','session_id':'qwen-test'})\n"
@@ -117,6 +126,22 @@ def test_routing_tool_events_and_resume(fake_cli: Path, monkeypatch: pytest.Monk
         assert "--system-prompt" in calls[0]["args"]
         assert calls[1]["args"][-2:] == ["--resume", "qwen-test"]
         assert "/compress" in calls[2]["args"]
+
+
+def test_kimi_reads_only_new_usage_from_each_execution_of_a_resumed_session(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_KIND", "kimi")
+    monkeypatch.setenv("FAKE_KIMI_WIRE", "1")
+    executor = build_executor(config("kimi", exec_enabled=False), system_prompt="Be concise.", max_turns=4,
+                              memory_max_messages=4, memory_reset_to_messages=2)
+    first = executor.invoke({"input": "What is 17 times 23?"})
+    second = executor.invoke({"input": "Give the same answer."})
+    assert first["output"] == second["output"] == "OK"
+    for result, prompt_tokens in ((first, 22), (second, 34)):
+        [response] = result["raw_result"].raw_responses
+        assert response["usage"] == {
+            "input_tokens": prompt_tokens, "output_tokens": 2,
+            "input_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 4},
+        }
 
 
 @pytest.mark.parametrize("backend", ["kimi", "qwen"])

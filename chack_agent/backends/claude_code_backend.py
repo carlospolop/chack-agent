@@ -31,6 +31,7 @@ from chack_tools.cancellation import cancellation_requested, register_process, u
 from chack_tools.tool_usage_state import effective_max_tools_used
 
 from ..config import ChackConfig
+from ..usage_observer import UsageDetails, reported_usd
 from ..live_cost_state import report_live_usage
 from ..resume_compaction import ResumeCompactionResult
 from .final_answer import FINAL_ANSWER_PROMPT, FINAL_ANSWER_TURNS
@@ -169,6 +170,48 @@ def _normalized_claude_usage(usage: dict[str, Any]) -> dict[str, Any]:
             "cache_write_tokens": cache_write,
         },
     }
+
+
+def _claude_usage_details(usage: dict[str, Any], *, cli_cost=None, partial=False) -> UsageDetails:
+    creation = usage.get("cache_creation")
+    server = usage.get("server_tool_use")
+    return UsageDetails(
+        cli_estimated_cost_usd=reported_usd(cli_cost),
+        cache_write_1h_tokens=max(0, int(creation.get("ephemeral_1h_input_tokens") or 0)) if isinstance(creation, dict) else None,
+        web_search_requests=max(0, int(server.get("web_search_requests") or 0)) if isinstance(server, dict) else 0,
+        usage_partial=partial,
+    )
+
+
+class _ClaudeUsageStream:
+    """Track usage at Anthropic's per-message boundary, which also works on resumed sessions."""
+
+    def __init__(self) -> None:
+        self.active: dict[str, tuple[str, str, dict[str, Any]]] = {}
+        self.finished: set[str] = set()
+        self.last_model = ""
+
+    def accept(self, wrapper: dict[str, Any]):
+        event = wrapper.get("event")
+        if not isinstance(event, dict):
+            return None
+        channel = str(wrapper.get("parent_tool_use_id") or "")
+        kind = event.get("type")
+        if kind == "message_start":
+            message = event.get("message")
+            if isinstance(message, dict) and isinstance(message.get("usage"), dict) and message.get("id"):
+                ident = str(message["id"])
+                if ident not in self.finished:
+                    self.active[channel] = (ident, str(message.get("model") or ""), dict(message["usage"]))
+        elif kind == "message_delta" and channel in self.active and isinstance(event.get("usage"), dict):
+            self.active[channel][2].update(event["usage"])
+        elif kind == "message_stop" and channel in self.active:
+            ident, model, usage = self.active.pop(channel)
+            if ident not in self.finished:
+                self.finished.add(ident)
+                self.last_model = model
+                return model, usage
+        return None
 
 
 def _seconds_until_claude_quota_reset(
@@ -1158,6 +1201,7 @@ class ClaudeCodeExecutor:
         except FileNotFoundError:
             pass
 
+        resumed_session = self._claude_session_id
         command = self._build_command(
             prompt,
             resume_compaction=resume_compaction,
@@ -1228,6 +1272,21 @@ class ClaudeCodeExecutor:
         started_at = time.monotonic()
         time_to_first_token_seconds: float | None = None
         return_seen = False
+        streamed_usage = _ClaudeUsageStream()
+
+        def report_usage(model: str, usage_data: dict[str, Any], *, cli_cost=None, partial=False):
+            usage = _normalized_claude_usage(usage_data)
+            details = _claude_usage_details(usage_data, cli_cost=cli_cost, partial=partial)
+            if usage["input_tokens"] or usage["output_tokens"]:
+                raw_responses.append({"usage": usage})
+            report_live_usage(
+                model or self._model_name,
+                prompt_tokens=usage["input_tokens"],
+                completion_tokens=usage["output_tokens"],
+                cached_prompt_tokens=usage["input_tokens_details"]["cached_tokens"],
+                cache_write_tokens=usage["input_tokens_details"]["cache_write_tokens"],
+                details=details,
+            )
 
         try:
             # Claude Code accepts print-mode prompts on stdin. Keeping the prompt
@@ -1303,6 +1362,13 @@ class ClaudeCodeExecutor:
                             failed_mcp_servers[name] = status or "unknown"
                     continue
 
+                if event_type == "stream_event":
+                    raw_lines.pop()
+                    terminal_usage = streamed_usage.accept(event)
+                    if terminal_usage:
+                        report_usage(*terminal_usage)
+                    continue
+
                 if event_type == "assistant":
                     msg = event.get("message")
                     if isinstance(msg, dict):
@@ -1330,26 +1396,17 @@ class ClaudeCodeExecutor:
                         result_parts.append(result_text)
                     return_seen = True
 
-                    usage: dict[str, Any] = {}
-                    if "usage" in event and isinstance(event.get("usage"), dict):
-                        usage_dict = event["usage"]
-                        if isinstance(usage_dict, dict):
-                            usage = _normalized_claude_usage(usage_dict)
-                    elif "input_tokens" in event or "output_tokens" in event:
-                        usage = _normalized_claude_usage(event)
-                    if usage:
-                        report_live_usage(
-                            self._model_name,
-                            prompt_tokens=int(usage.get("input_tokens", 0) or 0),
-                            completion_tokens=int(usage.get("output_tokens", 0) or 0),
-                            cached_prompt_tokens=int(
-                                usage.get("input_tokens_details", {}).get("cached_tokens", 0) or 0
-                            ),
-                            cache_write_tokens=int(
-                                usage.get("input_tokens_details", {}).get("cache_write_tokens", 0) or 0
-                            ),
-                        )
-                        raw_responses.append({"usage": usage})
+                    usage_data = event.get("usage")
+                    if not isinstance(usage_data, dict):
+                        usage_data = event if "input_tokens" in event or "output_tokens" in event else {}
+                    # Claude's cost receipt can be cumulative on resume. The per-message
+                    # counters above are scoped to this process and are never replayed.
+                    cli_cost = event.get("total_cost_usd") if not resumed_session else None
+                    if streamed_usage.finished:
+                        if cli_cost is not None:
+                            report_usage(streamed_usage.last_model, {}, cli_cost=cli_cost)
+                    elif usage_data or cli_cost is not None:
+                        report_usage(self._model_name, usage_data, cli_cost=cli_cost, partial=not usage_data)
 
                     if (
                         str(event.get("subtype") or "").strip().lower() == "error"
@@ -1415,6 +1472,9 @@ class ClaudeCodeExecutor:
                     process.stdout.close()
             except Exception:
                 pass
+            if not return_seen or streamed_usage.finished:
+                for _, model, usage_data in streamed_usage.active.values():
+                    report_usage(model, usage_data, partial=True)
 
         return_code = process.wait()
 
@@ -1850,6 +1910,7 @@ PYEOF
             "--verbose",
             "--output-format",
             "stream-json",
+            "--include-partial-messages",
             "--allow-dangerously-skip-permissions",
             "--dangerously-skip-permissions",
             # Load only user settings (Chack's isolated configuration): the

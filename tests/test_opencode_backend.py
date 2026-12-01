@@ -403,6 +403,24 @@ def test_prompt_goes_through_stdin_and_final_step_text_is_the_answer(fake_openco
     assert usages[1]["input_tokens"] == 610
 
 
+def test_open_code_retains_a_cost_only_step_as_incomplete_usage(fake_opencode):
+    from chack_agent.live_cost_state import reset_active_usage_sink, set_active_usage_sink
+
+    fake_opencode.script([{"events": [_text("391"), _event("step_finish", {"cost": 0.031})]}])
+    received = []
+    token = set_active_usage_sink(lambda *counts, details: received.append((counts, details)))
+    try:
+        result = _build(_gateway_config("gpt-6-sol")).invoke({"input": "What is 17 times 23?"})
+    finally:
+        reset_active_usage_sink(token)
+
+    assert result["output"] == "391"
+    [(counts, details)] = received
+    assert counts[1:] == (0, 0, 0, 0)
+    assert details.cli_estimated_cost_usd == pytest.approx(0.031)
+    assert details.usage_partial and details.provider_cost_usd is None
+
+
 def test_system_prompt_and_stable_prefix_go_to_the_agent_and_the_task_to_stdin(fake_opencode):
     executor = _build(_gateway_config("gpt-6-sol"))
 

@@ -65,3 +65,24 @@ def test_runs_outside_observe_report_nothing(isolated_run_state):
         pass
     _run(_LiveCostChack, _unlimited_config(), "unobserved")
     assert events == []
+
+
+def test_sdk_usage_keeps_gateway_charge_and_byok_upstream_cost_separate():
+    from chack_agent.backends.sdk_run_hooks import report_response
+    from chack_agent.live_cost_state import reset_active_usage_sink, set_active_usage_sink
+
+    observations = []
+    token = set_active_usage_sink(lambda *counters, details: observations.append((counters, details)))
+    try:
+        report_response("requested-model", {"model": "provider/actual-model", "usage": {
+            "input_tokens": 400, "output_tokens": 80, "cost": 0.004,
+            "is_byok": True, "cost_details": {"upstream_inference_cost": 0.021},
+        }})
+    finally:
+        reset_active_usage_sink(token)
+
+    [(counters, receipt)] = observations
+    assert counters == ("provider/actual-model", 400, 80, 0, 0)
+    assert receipt.provider_cost_usd == 0.004
+    assert receipt.provider_upstream_cost_usd == 0.021
+    assert receipt.cli_estimated_cost_usd is None

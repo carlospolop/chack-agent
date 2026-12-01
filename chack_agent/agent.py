@@ -80,6 +80,7 @@ from .live_cost_state import (
     set_active_usage_sink,
 )
 from .usage_observer import (
+    UsageDetails,
     UsageEvent,
     current_observer as current_usage_observer,
     reset_usage_observer,
@@ -257,6 +258,7 @@ class RunResult:
     # Agent runs this run started through its tools (sub-agents, nested runs,
     # theirs included); their usage is in ``nested_usage_by_model``.
     nested_agent_runs: int = 0
+    main_cost_usd: Optional[float] = None
 
 
 def _cache_hit_rate(usages: Sequence[Sequence[int]]) -> Optional[float]:
@@ -1155,8 +1157,9 @@ class Chack:
     def _usage_sink(self, observer):
         """Price each live usage report and hand it to the caller's observer."""
         pricing = self._pricing
+        backend = resolve_backend_type(self.config)
 
-        def sink(model_name, prompt_tokens, completion_tokens, cached_prompt_tokens, cache_write_tokens):
+        def sink(model_name, prompt_tokens, completion_tokens, cached_prompt_tokens, cache_write_tokens, *, details=None):
             try:
                 cost = self._estimate_model_cost(
                     pricing,
@@ -1165,7 +1168,13 @@ class Chack:
                     completion_tokens=completion_tokens,
                     cached_prompt_tokens=cached_prompt_tokens,
                     cache_write_tokens=cache_write_tokens,
+                    cache_write_1h_tokens=details.cache_write_1h_tokens if details else None,
                 )
+                if cost is not None and backend == "claude" and details:
+                    cost += details.web_search_requests * 0.01
+                pricing_source = "unpriced"
+                if cost is not None:
+                    pricing_source = "catalog" if is_priced(pricing, model_name) else "fallback"
                 observer(UsageEvent(
                     model=model_name,
                     prompt_tokens=prompt_tokens,
@@ -1173,6 +1182,9 @@ class Chack:
                     cached_prompt_tokens=cached_prompt_tokens,
                     cache_write_tokens=cache_write_tokens,
                     cost_usd=cost,
+                    backend=backend,
+                    pricing_source=pricing_source,
+                    details=details or UsageDetails(),
                 ))
             except Exception:
                 self.logger.warning("Usage observer failed", exc_info=True)
@@ -1187,7 +1199,12 @@ class Chack:
         completion_tokens: int,
         cached_prompt_tokens: int = 0,
         cache_write_tokens: int = 0,
+        cache_write_1h_tokens: Optional[int] = None,
     ) -> Optional[float]:
+        cache_multiplier = self._cache_write_rate_multiplier()
+        if cache_write_1h_tokens is not None and cache_write_tokens:
+            hour_tokens = min(cache_write_tokens, max(0, cache_write_1h_tokens))
+            cache_multiplier = 1.0 + 0.6 * hour_tokens / cache_write_tokens
         return estimate_cost(
             pricing,
             model_name,
@@ -1195,7 +1212,7 @@ class Chack:
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
             cache_write_tokens=cache_write_tokens,
-            cache_write_rate_multiplier=self._cache_write_rate_multiplier(),
+            cache_write_rate_multiplier=cache_multiplier,
             fallback=self._price_unknown_models(),
         )
 
@@ -3482,6 +3499,7 @@ class Chack:
                 run1_tools_used=run1_tools_used,
                 run2_tools_used=run2_tools_used,
                 total_cost=total_cost,
+                main_cost_usd=main_cost,
                 tool_counts_text=tool_counts_text,
                 suffix=suffix,
                 time_to_first_token_seconds=time_to_first_token_seconds,
