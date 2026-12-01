@@ -63,6 +63,16 @@ def fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         " emit({'type':'assistant','message':{'content':[{'type':'text','text':'intermediate'}]}})\n"
         " emit({'type':'result','subtype':'success','session_id':'qwen-test','result':os.environ.get('FAKE_CONTENT','OK'),"
         "'usage':{'input_tokens':15,'output_tokens':2,'cache_read_input_tokens':3}})\n"
+        " if os.environ.get('FAKE_QWEN_SPANS'):\n"
+        "  from pathlib import Path\n"
+        "  home = Path(os.environ['QWEN_HOME'])\n"
+        "  telemetry = json.loads((home / 'settings.json').read_text())['telemetry']\n"
+        "  assert telemetry['target'] == 'local' and not telemetry['otlpEndpoint']\n"
+        "  assert os.environ.get('QWEN_TELEMETRY_LOG_PROMPTS') == 'false'\n"
+        "  assert not os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT')\n"
+        "  Path(telemetry['outfile']).write_text(json.dumps({'name':'qwen-code.llm_request','attributes':"
+        "{'gen_ai.usage.input_tokens':15,'gen_ai.usage.output_tokens':2,'gen_ai.usage.cache_read.input_tokens':3,"
+        "'gen_ai.usage.cache_creation.input_tokens':5,'gen_ai.response.model':'actual-model'}}))\n"
         " if os.environ.get('FAKE_HANG_AFTER_RESULT'):\n"
         "  import time; time.sleep(30)\n"
     )
@@ -142,6 +152,27 @@ def test_kimi_reads_only_new_usage_from_each_execution_of_a_resumed_session(fake
             "input_tokens": prompt_tokens, "output_tokens": 2,
             "input_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 4},
         }
+
+
+def test_qwen_uses_local_provider_usage_spans_without_duplicating_terminal_receipt(fake_cli, monkeypatch):
+    from chack_agent.live_cost_state import reset_active_usage_sink, set_active_usage_sink
+
+    monkeypatch.setenv("FAKE_KIND", "qwen")
+    monkeypatch.setenv("FAKE_QWEN_SPANS", "1")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://not-used.example.test")
+    executor = build_executor(config("qwen", exec_enabled=False), system_prompt="Be concise.", max_turns=4,
+                              memory_max_messages=4, memory_reset_to_messages=2)
+    seen = []
+    active = set_active_usage_sink(lambda *counts: seen.append(counts))
+    try:
+        result = executor.invoke({"input": "What is 17 times 23?"})
+    finally:
+        reset_active_usage_sink(active)
+    assert result["output"] == "OK"
+    assert seen == [("actual-model", 15, 2, 3, 5)]
+    [response] = result["raw_result"].raw_responses
+    assert response["usage"]["input_tokens_details"]["cache_write_tokens"] == 5
+    assert not list(fake_cli.parent.glob("qwen-home/**/usage-telemetry.json"))
 
 
 @pytest.mark.parametrize("backend", ["kimi", "qwen"])

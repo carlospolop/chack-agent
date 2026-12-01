@@ -160,6 +160,45 @@ def _kimi_step_usage(home: str, before):
             continue
 
 
+def _qwen_span_usage(path: Path):
+    """Extract usage-only data from Qwen's local OpenTelemetry receipts."""
+    try:
+        if path.stat().st_size > 32 * 1024 * 1024:
+            return []
+        contents = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return []
+    decoder = json.JSONDecoder()
+    receipts = []
+    position = 0
+    while position < len(contents):
+        while position < len(contents) and contents[position].isspace():
+            position += 1
+        if position == len(contents):
+            break
+        try:
+            record, position = decoder.raw_decode(contents, position)
+        except ValueError:
+            break
+        if not isinstance(record, dict) or record.get("name") != "qwen-code.llm_request":
+            continue
+        attributes = record.get("attributes")
+        if not isinstance(attributes, dict):
+            continue
+        mapping = {
+            "input_tokens": "gen_ai.usage.input_tokens",
+            "output_tokens": "gen_ai.usage.output_tokens",
+            "cache_read_input_tokens": "gen_ai.usage.cache_read.input_tokens",
+            "cache_creation_input_tokens": "gen_ai.usage.cache_creation.input_tokens",
+        }
+        receipt = {key: attributes[field] for key, field in mapping.items()
+                   if type(attributes.get(field)) is int and attributes[field] >= 0}
+        if receipt.get("input_tokens") or receipt.get("output_tokens"):
+            model = attributes.get("gen_ai.response.model") or attributes.get("gen_ai.request.model")
+            receipts.append((model if isinstance(model, str) else "", receipt))
+    return receipts
+
+
 class CodeCliExecutor:
     def __init__(
         self, *, backend: str, config: ChackConfig, system_prompt: str,
@@ -338,6 +377,12 @@ class CodeCliExecutor:
             env["KIMI_CODE_TRUST_WORKSPACE"] = "1"
         else:
             env["QWEN_HOME"] = home
+            # The billing receipt stays local, including when a parent has an OTLP exporter.
+            for key in tuple(env):
+                if key.startswith(("QWEN_TELEMETRY_", "OTEL_EXPORTER_OTLP")):
+                    env.pop(key)
+            env["QWEN_TELEMETRY_INCLUDE_SENSITIVE_SPAN_ATTRIBUTES"] = "false"
+            env["QWEN_TELEMETRY_LOG_PROMPTS"] = "false"
             env["OPENAI_API_KEY"] = self._api_key
             if self._base_url:
                 env["OPENAI_BASE_URL"] = self._base_url
@@ -409,6 +454,11 @@ class CodeCliExecutor:
                 },
                 "general": {"chatRecording": True},
                 "privacy": {"usageStatisticsEnabled": False},
+                "telemetry": {
+                    "enabled": True, "target": "local", "otlpEndpoint": "",
+                    "logPrompts": False, "includeSensitiveSpanAttributes": False,
+                    "outfile": os.path.join(self._home, "usage-telemetry.json"),
+                },
                 "model": reasoning_setting,
             }
             settings_dir = os.path.join(self._home, "settings.json")
@@ -474,6 +524,13 @@ class CodeCliExecutor:
     def _run(self, prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], RawResult]:
         home = self._ensure_home()
         kimi_positions = dict(_kimi_wire_positions(home)) if self.backend == "kimi" else {}
+        qwen_telemetry = Path(home) / "usage-telemetry.json" if self.backend == "qwen" else None
+        if qwen_telemetry is not None:
+            try:
+                qwen_telemetry.unlink(missing_ok=True)
+                qwen_telemetry.touch(mode=0o600, exist_ok=False)
+            except OSError:
+                qwen_telemetry = None
         env = self._build_env()
         timeout = cli_exec_timeout_seconds(f"CHACK_{self.backend.upper()}_EXEC_TIMEOUT_SECONDS")
         try:
@@ -502,6 +559,7 @@ class CodeCliExecutor:
         terminal_error = ""
         terminal_result_at: float | None = None
         stopped_after_result = False
+        qwen_terminal_usage = None
         try:
             while True:
                 if cancellation_requested():
@@ -540,6 +598,7 @@ class CodeCliExecutor:
                     terminal_error = issue
                 if self.backend == "qwen" and event.get("type") == "result":
                     terminal_result_at = time.monotonic()
+                    qwen_terminal_usage = event.get("usage")
             code = process.wait()
             # stdout often closes before stderr has been pumped into its queue.
             # Drain it after exit so API and configuration errors remain visible.
@@ -562,6 +621,17 @@ class CodeCliExecutor:
             if self.backend == "kimi" and not raw:
                 for usage, partial in _kimi_step_usage(home, kimi_positions):
                     self._record_usage(usage, raw, partial=partial)
+            if self.backend == "qwen":
+                spans = []
+                if qwen_telemetry is not None:
+                    try:
+                        spans = _qwen_span_usage(qwen_telemetry)
+                    finally:
+                        try:
+                            qwen_telemetry.unlink(missing_ok=True)
+                        except OSError:
+                            _LOGGER.warning("Could not remove Qwen's temporary usage receipt")
+                self._record_qwen_usage(qwen_terminal_usage, spans, raw)
         if stopped_after_result and not terminal_error:
             code = 0
         if code != 0 or terminal_error:
@@ -631,7 +701,6 @@ class CodeCliExecutor:
                     self._record_tool(name, ident, arg, block.get("content"), steps)
         if kind == "result":
             self._session_id = _clean(event.get("session_id")) or self._session_id
-            self._record_usage(event.get("usage"), raw)
             if isinstance(event.get("result"), str):
                 # Earlier assistant events may include intermediate text while
                 # Qwen is still running tools or managed memory. The terminal
@@ -654,16 +723,26 @@ class CodeCliExecutor:
         except Exception:
             pass
 
-    def _record_usage(self, value: Any, raw: list[Any], *, partial: bool = False) -> None:
+    def _record_qwen_usage(self, terminal, spans, raw) -> None:
+        if not spans:
+            self._record_usage(terminal, raw, partial=True)
+            return
+        for model, receipt in spans:
+            self._record_usage(receipt, raw, partial="cache_creation_input_tokens" not in receipt, model=model)
+        if isinstance(terminal, dict):
+            fields = ("input_tokens", "output_tokens", "cache_read_input_tokens")
+            remaining = {key: max(0, int(terminal.get(key) or 0) - sum(receipt.get(key, 0) for _, receipt in spans))
+                         for key in fields}
+            self._record_usage(remaining, raw, partial=True)
+
+    def _record_usage(self, value: Any, raw: list[Any], *, partial: bool = False, model: str = "") -> None:
         usage = _usage(value)
         if usage is None:
             return
         raw.append({"usage": usage})
         details = usage["input_tokens_details"]
-        if self.backend == "qwen" and "cache_creation_input_tokens" not in value:
-            partial = True
         report_live_usage(
-            self._model_name,
+            model or self._model_name,
             prompt_tokens=usage["input_tokens"],
             completion_tokens=usage["output_tokens"],
             cached_prompt_tokens=details["cached_tokens"],
