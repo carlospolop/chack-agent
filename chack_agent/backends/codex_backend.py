@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import base64
@@ -589,6 +590,42 @@ class _BackgroundLineReader:
         if kind == "error":
             raise value
         return str(value)
+
+
+class _CodexOutputSpool:
+    """Tail a child-owned regular file without changing its write offset.
+
+    Codex can emit one JSON event larger than a pipe. A regular file gives its
+    stdout a blocking destination even if the CLI makes that descriptor
+    nonblocking; pread leaves the child's shared file offset untouched.
+    """
+
+    def __init__(self, file: Any, process: subprocess.Popen[Any]) -> None:
+        self._file = file
+        self._process = process
+        self._offset = 0
+        self._pending = bytearray()
+
+    def readline(self) -> str:
+        while True:
+            newline = self._pending.find(b"\n")
+            if newline >= 0:
+                line = bytes(self._pending[:newline + 1])
+                del self._pending[:newline + 1]
+                return line.decode("utf-8", errors="replace")
+            chunk = os.pread(self._file.fileno(), 65536, self._offset)
+            if chunk:
+                self._offset += len(chunk)
+                self._pending.extend(chunk)
+                continue
+            if self._process.poll() is not None:
+                if self._pending:
+                    line = bytes(self._pending)
+                    self._pending.clear()
+                    return line.decode("utf-8", errors="replace")
+                self._file.close()
+                return ""
+            time.sleep(0.02)
 
 
 _PIPE_READERS: dict[int, tuple[Any, _BackgroundLineReader]] = {}
@@ -2034,11 +2071,15 @@ class CodexExecutor:
             exec_cwd,
             _log_timestamp(),
         )
+        # A regular file cannot return EAGAIN for a large Codex JSON event even
+        # when the CLI sets stdout nonblocking. Keep the existing pipe on Windows,
+        # where pread is unavailable.
+        output_file = tempfile.TemporaryFile(mode="w+b") if hasattr(os, "pread") else None
         try:
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
+                stdout=output_file if output_file is not None else subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
@@ -2048,8 +2089,12 @@ class CodexExecutor:
                 cwd=exec_cwd or None,
                 start_new_session=True,
             )
+            if output_file is not None:
+                process.stdout = _CodexOutputSpool(output_file, process)
             prefer_oom_kill(process.pid)
         except FileNotFoundError:
+            if output_file is not None:
+                output_file.close()
             self._log_codex_failure(
                 "codex_cli_missing",
                 command=command,
@@ -2072,6 +2117,8 @@ class CodexExecutor:
                 _RawResult(raw_responses=[]),
             )
         except Exception as exc:
+            if output_file is not None:
+                output_file.close()
             self._log_codex_failure(
                 "codex_cli_launch_failed",
                 command=command,
@@ -2250,7 +2297,11 @@ class CodexExecutor:
             if raw_line:
                 last_progress_at = time.monotonic()
                 saw_output = True
-                combined_output_lines.append(raw_line)
+                # Failure diagnostics need only the recent tail, not full tool
+                # events (which can each contain hundreds of kilobytes).
+                combined_output_lines.append(_preview_text(raw_line, max_chars=4096))
+                if len(combined_output_lines) > 32:
+                    del combined_output_lines[:-32]
             event = self._parse_event_line(raw_line)
             if not event:
                 continue
