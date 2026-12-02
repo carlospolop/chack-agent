@@ -734,16 +734,20 @@ def _restore_dropped_lists(
     return merged
 
 
-def answer_repair_turns(model: str) -> int:
+def answer_repair_turns(model: str, configured: int = 0) -> int:
     """Repair turns a rejected final answer gets in its session.
 
-    GPT and Claude models fix a named error in one turn; other models often fix
-    one error and introduce another, and a second turn still costs far less
-    than rerunning the whole task.
+    GPT and Claude models usually fix a named error in one turn. DeepSeek gets
+    three because it can fix one field while leaving another invalid; other
+    models get two. A config override stays finite at three turns.
     """
+    if configured:
+        return max(1, min(3, int(configured)))
     bare = str(model or "").strip().lower().rsplit("/", 1)[-1]
     if "claude" in bare or bare.startswith(("gpt", "codex")) or re.match(r"o\d", bare):
         return 1
+    if bare.startswith("deepseek"):
+        return 3
     return 2
 
 

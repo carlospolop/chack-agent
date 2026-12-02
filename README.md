@@ -40,6 +40,7 @@ agent:
   max_runtime_minutes: 60
   max_cost_usd: 5
   output_schema_file: output.schema.json
+  answer_repair_max_turns: 0  # 0 = model default; 1-3 override
 
 tools:
   task_steps_manager_enabled: false
