@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -135,6 +136,57 @@ def test_web_research_silent_tool_call_terminates_owned_codex_process(monkeypatc
         if process and process.poll() is None:
             codex_backend_module._terminate_process_tree(process)
             process.wait(timeout=2)
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="regular-file spool is used on POSIX")
+def test_codex_nonblocking_stdout_accepts_large_json_event_and_preserves_usage(monkeypatch):
+    script = (
+        "import fcntl,json,os,stat; "
+        "fcntl.fcntl(1,fcntl.F_SETFL,fcntl.fcntl(1,fcntl.F_GETFL)|os.O_NONBLOCK); "
+        "assert stat.S_ISREG(os.fstat(1).st_mode); "
+        "events=[{'type':'thread.started','thread_id':'large-event'},"
+        "{'type':'item.completed','item':{'type':'agent_message','text':'x'*300000}},"
+        "{'type':'turn.completed','usage':{'input_tokens':7,'output_tokens':3}}]; "
+        "[os.write(1,(json.dumps(event)+'\\n').encode()) for event in events]"
+    )
+    executor = object.__new__(CodexExecutor)
+    executor._output_schema_json = ""
+    executor._model_name = "fake-model"
+    executor._model_provider = "fake-provider"
+    executor._sub_action = "web_audit"
+    executor._thread_id = ""
+    executor._codex_home = ""
+    executor._runtime_env_json = json.dumps({"CHACK_CODEX_EXEC_TIMEOUT_SECONDS": "8"})
+    monkeypatch.setattr(executor, "_build_command", lambda: [sys.executable, "-u", "-c", script])
+    monkeypatch.setattr(executor, "_build_env", lambda: os.environ.copy())
+    monkeypatch.setattr(executor, "_write_codex_explicit_mcp_env", lambda _env: None)
+    monkeypatch.setattr(executor, "_log_codex_failure", lambda *_args, **_kw: pytest.fail("Codex failed"))
+
+    output, steps, raw = executor._run_codex_once("test", allow_api_key_fallback=False)
+
+    assert output == "x" * 300000
+    assert steps == []
+    assert raw.raw_responses == [{"usage": {"input_tokens": 7, "output_tokens": 3,
+                                               "input_tokens_details": {"cached_tokens": 0,
+                                                                        "cache_write_tokens": 0}}}]
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="regular-file spool is used on POSIX")
+def test_codex_spool_waits_for_a_complete_line_then_drains_exit_tail():
+    script = (
+        "import os,time; os.write(1,b'partial'); time.sleep(0.3); "
+        "os.write(1,b' line\\nlast')"
+    )
+    with tempfile.TemporaryFile(mode="w+b") as output:
+        process = subprocess.Popen([sys.executable, "-u", "-c", script], stdout=output)
+        reader = codex_backend_module._CodexOutputSpool(output, process)
+        assert codex_backend_module._readline_when_ready(reader, 0.1) is None
+        assert codex_backend_module._readline_when_ready(reader, 2) == "partial line\n"
+        assert codex_backend_module._readline_when_ready(reader, 2) == "last"
+        assert codex_backend_module._readline_when_ready(reader, 2) == ""
+        assert process.wait(timeout=2) == 0
+        assert output.closed
+        assert id(reader) not in codex_backend_module._PIPE_READERS
 
 
 def test_administrator_reads_only_active_async_child_artifacts(tmp_path: Path):
