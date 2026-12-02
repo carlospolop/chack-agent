@@ -2380,10 +2380,15 @@ class Chack:
                     if require_task_steps_manager_init is None
                     else bool(require_task_steps_manager_init)
                 )
+                # The research run keeps its full runtime budget. Only a rejected final answer
+                # gets a short, bounded grace to repair its schema after that budget expires.
+                effective_runtime_seconds = max_runtime_seconds + (
+                    120.0 if max_runtime_seconds > 0 and run_label.startswith("Answer repair ") else 0.0
+                )
 
                 for attempt in range(1, max_attempts + 1):
                     elapsed = time.time() - run_started_at
-                    if max_runtime_seconds > 0 and elapsed >= max_runtime_seconds:
+                    if effective_runtime_seconds > 0 and elapsed >= effective_runtime_seconds:
                         completed_tasklist = _tasklist_completed()
                         self._emit_limit_reached_once(
                             session_id=session_id,
@@ -2406,10 +2411,10 @@ class Chack:
                             f"Agent run exceeded max runtime ({max_runtime_minutes} minutes)."
                         )
                     remaining_runtime_minutes = 0.0
-                    if max_runtime_seconds > 0:
+                    if effective_runtime_seconds > 0:
                         remaining_runtime_minutes = max(
                             0.0,
-                            (max_runtime_seconds - elapsed) / 60.0,
+                            (effective_runtime_seconds - elapsed) / 60.0,
                         )
                     remaining_cost_usd = 0.0
                     if max_cost_usd > 0.0:
@@ -2470,7 +2475,7 @@ class Chack:
                         )
                         budget_tokens = set_budget_context(
                             start_epoch=run_started_at,
-                            max_runtime_seconds=max_runtime_seconds,
+                            max_runtime_seconds=effective_runtime_seconds,
                             max_cost_usd=max_cost_usd,
                             warning_ratio=budget_warning_ratio,
                             critical_ratio=budget_critical_ratio,
@@ -2482,7 +2487,7 @@ class Chack:
                         if budget_tool_injection_enabled:
                             bw = budget_prompt_warning(
                                 start_epoch=run_started_at,
-                                max_runtime_seconds=max_runtime_seconds,
+                                max_runtime_seconds=effective_runtime_seconds,
                                 elapsed_runtime_seconds=time.time() - run_started_at,
                                 spent_usd=estimated_cost_spent,
                                 max_cost_usd=max_cost_usd,
@@ -2524,7 +2529,7 @@ class Chack:
                             finally:
                                 reset_cancellation_event(cancel_token)
 
-                        if max_runtime_seconds <= 0 and max_cost_usd <= 0:
+                        if effective_runtime_seconds <= 0 and max_cost_usd <= 0:
                             return _invoke_with_cancellation_context()
                         result_queue = queue.Queue()
                         live_main_usage = attempt_live_main_usage
@@ -2643,12 +2648,12 @@ class Chack:
                                 task_session_id=telemetry_task_session_id or task_session_id,
                                 progress_state=progress_state,
                                 runtime_elapsed_seconds=current_elapsed,
-                                max_runtime_seconds=max_runtime_seconds,
+                                max_runtime_seconds=effective_runtime_seconds,
                                 spent_usd=live_total_cost,
                                 max_cost_usd=max_cost_usd,
                             )
-                            if max_runtime_seconds > 0:
-                                remaining = max_runtime_seconds - current_elapsed
+                            if effective_runtime_seconds > 0:
+                                remaining = effective_runtime_seconds - current_elapsed
                                 if remaining <= 0:
                                     runtime_exceeded = True
                                     break
@@ -2854,7 +2859,7 @@ class Chack:
                             task_session_id=telemetry_task_session_id or task_session_id,
                             progress_state=progress_state,
                             runtime_elapsed_seconds=time.time() - run_started_at,
-                            max_runtime_seconds=max_runtime_seconds,
+                            max_runtime_seconds=effective_runtime_seconds,
                             spent_usd=estimated_cost_spent,
                             max_cost_usd=max_cost_usd,
                         )
@@ -2890,13 +2895,13 @@ class Chack:
                         task_session_id=telemetry_task_session_id or task_session_id,
                         progress_state=progress_state,
                         runtime_elapsed_seconds=elapsed_runtime_seconds,
-                        max_runtime_seconds=max_runtime_seconds,
+                        max_runtime_seconds=effective_runtime_seconds,
                         spent_usd=estimated_cost_spent,
                         max_cost_usd=max_cost_usd,
                     )
                     if (
-                        max_runtime_seconds > 0
-                        and elapsed_runtime_seconds >= max_runtime_seconds
+                        effective_runtime_seconds > 0
+                        and elapsed_runtime_seconds >= effective_runtime_seconds
                     ):
                         completed_tasklist = _tasklist_completed()
                         self._emit_limit_reached_once(
@@ -3024,7 +3029,7 @@ class Chack:
 
                     budget_notice = budget_prompt_warning(
                         start_epoch=run_started_at,
-                        max_runtime_seconds=max_runtime_seconds,
+                        max_runtime_seconds=effective_runtime_seconds,
                         elapsed_runtime_seconds=time.time() - run_started_at,
                         spent_usd=estimated_cost_spent,
                         max_cost_usd=max_cost_usd,
@@ -3197,7 +3202,7 @@ class Chack:
                 and not result.get("completion_preserved_after_limit")
                 and not result.get("limit_reached")
             ):
-                repair_turns = answer_repair_turns(run_model.model)
+                repair_turns = answer_repair_turns(run_model.model, self.config.agent.answer_repair_max_turns)
                 for repair_round in range(1, repair_turns + 1):
                     rejection = _answer_rejection(output)
                     if not rejection or _should_stop():
