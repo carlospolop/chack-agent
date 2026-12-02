@@ -176,7 +176,7 @@ def test_an_answer_missing_its_top_level_fields_is_told_which_keys_it_had():
     output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
 
     assert output == answer
-    assert error.endswith("the answer's top-level keys were: command, proof")
+    assert error.endswith("the answer had 2 other top-level keys")
     assert "'results' is a required property (at the top level)" in error
 
 
@@ -185,9 +185,8 @@ def test_an_answer_with_many_keys_names_only_a_bounded_few():
 
     _, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
 
-    shown = error.split("keys were: ", 1)[1]
-    assert shown.endswith(", ...")
-    assert shown.count("field_") == 8
+    assert error.endswith("the answer had 50 other top-level keys")
+    assert "field_" not in error
 
 
 def test_nested_errors_do_not_list_the_answer_keys():
@@ -307,7 +306,7 @@ def test_repair_turn_names_every_schema_error_so_one_turn_can_fix_them_all():
     for reported in (
         "'branch_id' is a required property (at steps.items[1])",
         "'flow_title' is a required property (at steps.items[1])",
-        "3 is not of type 'string' (at steps.items[2].text)",
+        "Value is not of type 'string' (at steps.items[2].text)",
     ):
         assert reported in prompts[0]
 
@@ -478,7 +477,7 @@ def test_a_wrong_answer_followed_by_a_note_reports_the_answers_error():
 
     assert output == answer
     assert error.startswith("'error' is a required property (at the top level)")
-    assert "keys were: results" in error
+    assert "the answer had 1 other top-level key" in error
 
 
 def _first_turn_prompt(answer):
@@ -537,7 +536,7 @@ def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
 
 
 def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
-    # An unescaped quote deep in a long field: the log must show that spot, not only the start.
+    # An unescaped quote deep in a long field: log its position without revealing it.
     broken = '{"result": {"assessment": "' + "a" * 300 + ' the "admin" panel", "severity": 1}}'
 
     with caplog.at_level("WARNING"):
@@ -548,6 +547,28 @@ def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
     assert output == ""
     first, second = [record.getMessage() for record in caplog.records if "output schema" in record.getMessage()]
     assert f"{len(broken)} chars" in first
-    assert "the \"admin\" panel" in first
+    assert "invalid JSON near character" in first
+    assert "the \"admin\" panel" not in first
     assert len(first) < 600
     assert second.endswith("(answer: empty reply)")
+
+
+def test_invalid_variant_feedback_and_repair_logs_never_echo_secret_values(caplog):
+    secret = "APIKEY=unique_private_sentinel_42"
+    schema = {"type": "object", "properties": {"results": {"type": "array", "items": {"anyOf": [
+        {"type": "object", "properties": {"verdict": {"const": "false_positive"},
+                                           "reason": {"type": "string"}},
+         "required": ["verdict", "reason"], "additionalProperties": False},
+        {"type": "object", "properties": {"verdict": {"const": "confirmed"},
+                                           "report": {"type": "object"}},
+         "required": ["verdict", "report"], "additionalProperties": False},
+    ]}}}, "required": ["results"], "additionalProperties": False}
+    answer = json.dumps({"results": [{"verdict": "false_positive", "reason": secret, "extra": True}]})
+
+    _, error = validate_schema_output(answer, schema, strict=False)
+    assert "results[0]" in error
+    assert secret not in error
+    with caplog.at_level("WARNING"):
+        repair_schema_output(answer, schema=schema, strict=False, resumable=True,
+                             run_turn=lambda _prompt: (answer, [], None))
+    assert secret not in caplog.text

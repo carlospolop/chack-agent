@@ -370,8 +370,6 @@ _BOUND_UNITS = {
 # plain English's ~6.
 _CHARACTERS_PER_WORD_TARGET = 10
 _SCHEMA_ERROR_EACH_MAX_CHARS = 400
-_SCHEMA_ERROR_MESSAGE_MAX_CHARS = 300
-_SCHEMA_ERROR_INSTANCE_MAX_CHARS = 80
 
 
 # Read the way the model meant them: raw newlines inside strings, and
@@ -442,39 +440,61 @@ def _json_path(path: Any) -> str:
     return text or "the top level"
 
 
+def _safe_validation_path(error: Any) -> str:
+    """Keep schema-declared path names and indexes, masking dynamic output keys."""
+    schema_parts = set(getattr(error, "absolute_schema_path", ()) or ())
+    path = [part if isinstance(part, int) or part in schema_parts else "<key>"
+            for part in (getattr(error, "absolute_path", ()) or ())]
+    return _json_path(path)
+
+
 def _clip(text: str, limit: int) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: max(0, limit - 3)].rstrip() + "..."
 
 
 def _validation_error_text(error: Any) -> str:
-    """One jsonschema error as "<what failed> (at <path>)", or "" when it is not one."""
-    message = getattr(error, "message", None)
+    """Describe a failed constraint without echoing any model-supplied value."""
     path = getattr(error, "absolute_path", None)
-    if not isinstance(message, str) or path is None:
+    validator = getattr(error, "validator", None)
+    if not isinstance(validator, str) or path is None:
         return ""
-    bound = _BOUND_UNITS.get(str(getattr(error, "validator", "") or ""))
+    bound = _BOUND_UNITS.get(validator)
     instance = getattr(error, "instance", None)
     if bound and isinstance(instance, (str, list, dict)):
         # The bare "... is too long" leaves the model guessing how much to cut.
         direction, unit = bound
         limit = getattr(error, "validator_value", "?")
-        text = f"{unit} count {len(instance)} is {direction} {limit} (at {_json_path(path)})"
+        text = f"{unit} count {len(instance)} is {direction} {limit} (at {_safe_validation_path(error)})"
         if isinstance(instance, str) and direction == "above the maximum" and isinstance(limit, int):
             text += f"; rewrite it in at most {max(1, limit // _CHARACTERS_PER_WORD_TARGET)} words"
         return _clip(text, _SCHEMA_ERROR_EACH_MAX_CHARS)
-    # Messages quote the failing value ("[...] is not of type 'string'");
-    # a short excerpt of it keeps the reason itself visible.
-    try:
-        instance_text = repr(getattr(error, "instance"))
-    except Exception:
-        instance_text = ""
-    if len(instance_text) > _SCHEMA_ERROR_INSTANCE_MAX_CHARS and instance_text in message:
-        message = message.replace(instance_text, _clip(instance_text, _SCHEMA_ERROR_INSTANCE_MAX_CHARS))
-    return _clip(
-        f"{_clip(message, _SCHEMA_ERROR_MESSAGE_MAX_CHARS)} (at {_json_path(path)})",
-        _SCHEMA_ERROR_EACH_MAX_CHARS,
-    )
+    if validator == "required" and isinstance(instance, dict):
+        missing = [name for name in (error.validator_value or [])
+                   if isinstance(name, str) and name not in instance]
+        named = re.fullmatch(r"'([^']+)' is a required property", str(getattr(error, "message", "")))
+        field = named.group(1) if named and named.group(1) in missing else (missing[0] if missing else None)
+        message = f"{field!r} is a required property" if field else "A required property is missing"
+    elif validator == "type":
+        expected = error.validator_value
+        types = expected if isinstance(expected, list) else [expected]
+        safe_types = [name for name in types if name in {
+            "null", "boolean", "object", "array", "number", "integer", "string"}]
+        message = (f"Value is not of type {', '.join(repr(name) for name in safe_types)}"
+                   if safe_types else "Value has the wrong type")
+    elif validator in {"anyOf", "oneOf"}:
+        message = "Value does not match an allowed schema; check fields for the selected variant"
+    elif validator == "additionalProperties":
+        message = "Object has properties outside the schema"
+    elif validator in {"enum", "const"}:
+        message = "Value is not one of the allowed values"
+    elif validator == "pattern":
+        message = "Value does not match the required pattern"
+    elif validator == "format":
+        message = "Value does not match the required format"
+    else:
+        message = "Value violates a schema constraint"
+    return _clip(f"{message} (at {_safe_validation_path(error)})", _SCHEMA_ERROR_EACH_MAX_CHARS)
 
 
 def short_schema_error(exc: BaseException) -> str:
@@ -494,7 +514,7 @@ def short_schema_error(exc: BaseException) -> str:
         if text:
             return text
         cause = cause.__cause__
-    return _clip(str(exc), SCHEMA_ERROR_MAX_CHARS)
+    return "Schema validation failed"
 
 
 def _load_schema(schema: Any) -> dict[str, Any] | None:
@@ -548,9 +568,6 @@ def validate_schema_output(
     return output, short_schema_error(errors[0])
 
 
-_ANSWER_KEYS_SHOWN = 8
-
-
 def _with_answer_keys(error: str, answer: Any) -> str:
     """Name the keys the answer did have when its top-level fields are missing.
 
@@ -559,11 +576,8 @@ def _with_answer_keys(error: str, answer: Any) -> str:
     """
     if not isinstance(answer, dict) or "required property (at the top level)" not in error:
         return error
-    keys = [str(key)[:40] for key in answer][:_ANSWER_KEYS_SHOWN]
-    shown = ", ".join(keys) if keys else "none"
-    if len(answer) > _ANSWER_KEYS_SHOWN:
-        shown += ", ..."
-    return f"{error}; the answer's top-level keys were: {shown}"
+    noun = "key" if len(answer) == 1 else "keys"
+    return f"{error}; the answer had {len(answer)} other top-level {noun}"
 
 
 def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema") -> str:
@@ -626,16 +640,8 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
     return isinstance(answer, dict) and bool(answer) and not (set(answer) & set(fields))
 
 
-_EXCERPT_CHARS = 60
-
-
 def answer_excerpt(output: str) -> str:
-    """A bounded look at an unparsable answer: its size, start and the text around the JSON error.
-
-    The schema error alone ("Expecting value (line 1 column 2)") does not show
-    what the model wrote, so a recurring malformation cannot be told apart from
-    a truncated or empty reply.
-    """
+    """Describe answer size and parse position without logging answer content."""
     text = str(output or "")
     if not text.strip():
         return "empty reply"
@@ -646,10 +652,7 @@ def answer_excerpt(output: str) -> str:
         position = None
     except json.JSONDecodeError as exc:
         position = start + exc.pos
-    excerpt = f"{len(text)} chars, starting {text[:_EXCERPT_CHARS]!r}"
-    if position is not None and position > _EXCERPT_CHARS:
-        excerpt += f", around the error {text[position - _EXCERPT_CHARS:position + _EXCERPT_CHARS]!r}"
-    return excerpt
+    return f"{len(text)} chars, invalid JSON near character {position}" if position is not None else f"{len(text)} chars"
 
 
 def is_backend_error_output(output: str) -> bool:
@@ -692,7 +695,7 @@ def repair_schema_output(
     repaired, steps, raw = run_turn(prompt)
     raw_responses = list(getattr(raw, "raw_responses", None) or [])
     if is_backend_error_output(repaired):
-        _LOGGER.warning("%s schema repair turn failed: %s", label, _clip(repaired, SCHEMA_ERROR_MAX_CHARS))
+        _LOGGER.warning("%s schema repair turn failed", label)
         return output, list(steps or []), raw_responses
     restored = _restore_dropped_lists(output, repaired, schema, name=name, strict=strict, label=label)
     if restored is not None:
@@ -730,7 +733,7 @@ def _restore_dropped_lists(
     )
     if error:
         return None
-    _LOGGER.warning("%s repair turn dropped the items of %s; keeping the first answer's", label, ", ".join(dropped))
+    _LOGGER.warning("%s repair turn dropped %s populated list(s); keeping the first answer's", label, len(dropped))
     return merged
 
 
