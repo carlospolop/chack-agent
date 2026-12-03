@@ -114,7 +114,9 @@ class ExecTool:
                 stdin=subprocess.DEVNULL,
                 stdout=stdout_file,
                 stderr=stderr_file,
-                env=_command_env(),
+                env={**_command_env(), **{str(key): str(value) for key, value in
+                                          (getattr(self.config, "exec_env", None) or {}).items()
+                                          if value is not None}},
                 cwd=resolved_cwd,
                 start_new_session=True,
             )

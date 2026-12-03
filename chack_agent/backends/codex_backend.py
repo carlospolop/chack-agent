@@ -40,7 +40,7 @@ from ..usage_observer import UsageDetails
 from ..llm_gateway import GatewayRoute, gateway_subprocess_env, get_gateway_route
 from ..resume_compaction import ResumeCompactionResult
 from ..thinking_effort import codex_thinking_effort, normalize_thinking_effort
-from .cli_process import prefer_oom_kill
+from .cli_process import exec_env_of, prefer_oom_kill
 from ..environment_credential_pool import rotate_environment_credentials
 from ..provider_launch_hooks import run_provider_pre_launch_hook
 from . import codex_daybreak
@@ -4047,6 +4047,7 @@ def build_executor(
                     for key, value in (config.env or {}).items()
                     if value is not None
                 },
+                **exec_env_of(config),
             },
             ensure_ascii=False,
         ),
