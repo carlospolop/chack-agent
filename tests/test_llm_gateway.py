@@ -682,6 +682,20 @@ def test_every_cli_backend_tells_its_tool_server_the_run_is_gateway_routed(
     assert env.get("LLM_GATEWAY_ROUTED") == "1"
 
 
+def test_a_subagent_model_the_gateway_does_not_serve_keeps_its_previous_route(catalog_requests, monkeypatch, caplog):
+    parent = _build(build_gemini_executor, _config("gemini", "corp/opus-5.5", api_key_type="gateway"))
+    tool_env = {**parent._gemini_mcp_env_map(), "CHACK_WEBSEARCHER_MODEL": "corp/not-served-here"}
+
+    with caplog.at_level("WARNING", logger="chack.subagent_config"):
+        config = _tool_server_subagent(monkeypatch, tool_env)
+
+    assert config.model.api_key_type == ""
+    assert get_gateway_route(config) is None
+    assert "corp/not-served-here" in caplog.text
+    # A served model in the same tool server still takes the gateway.
+    assert _tool_server_subagent(monkeypatch, parent._gemini_mcp_env_map()).model.api_key_type == "gateway"
+
+
 def test_tool_server_subagents_of_a_vendor_run_stay_on_the_vendor(monkeypatch):
     config = _tool_server_subagent(
         monkeypatch, {"CHACK_MODEL_PROVIDER": "gemini", "CHACK_DEFAULT_MODEL": "gemini-3-pro"}

@@ -1404,7 +1404,7 @@ def build_subagent_config(
     logging = LoggingConfig(level=str(logging_overrides.get("level") or "INFO"))
     env = env_overrides
 
-    return ChackConfig(
+    config = ChackConfig(
         model=model,
         agent=agent,
         session=session,
@@ -1414,3 +1414,20 @@ def build_subagent_config(
         system_prompt=prompt,
         env=env,
     )
+    if model.api_key_type and not model_overrides.get("api_key_type"):
+        # The inherited gateway route only holds for a model this gateway key serves; any other keeps the route it
+        # had before (the sub-agent must not fail where it used to run).
+        from dataclasses import replace
+
+        from chack_agent.llm_gateway import get_gateway_route
+
+        try:
+            get_gateway_route(config)
+        except ValueError as error:
+            import logging as _logging
+
+            _logging.getLogger("chack.subagent_config").warning(
+                "Sub-agent model %s is not routed through the gateway: %s", model.primary, str(error)[:300]
+            )
+            config = replace(config, model=replace(model, api_key_type=""))
+    return config
