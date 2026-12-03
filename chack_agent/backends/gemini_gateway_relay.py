@@ -772,7 +772,7 @@ class GeminiGatewayRelay:
             return {**self._last_turn, "helper_answers_after": self._helper_answers}
 
     def _record_usage(self, body: bytes, request_body: bytes | None = None) -> dict[str, int] | None:
-        """Count usage and return the provider's measurements before cache estimation."""
+        """Count usage; return the provider's measurements and, apart, the relay's cached-token estimate."""
         try:
             answer = json.loads(body)
         except ValueError:
@@ -822,6 +822,8 @@ class GeminiGatewayRelay:
         estimated = _PREFIX_CACHE.estimate(
             key, _prompt_text(request_body), usage["input_tokens"], self._cache_session
         )
+        # The call log shows the estimate beside what the provider reported.
+        reported_usage["estimated_cached_tokens"] = min(estimated, usage["input_tokens"])
         if usage["cached_tokens"] is None:
             usage["cached_tokens"] = min(estimated, usage["input_tokens"])
             if not self._estimating:
@@ -967,7 +969,7 @@ class GeminiGatewayRelay:
         usage = usage or {}
         _CALL_LOGGER.info(
             "Gemini gateway call outcome=%s status=%s attempt=%d/%d elapsed_seconds=%.3f "
-            "request_bytes=%d prompt_tokens=%s completion_tokens=%s cached_tokens=%s",
+            "request_bytes=%d prompt_tokens=%s completion_tokens=%s cached_tokens=%s estimated_cached_tokens=%s",
             outcome,
             status,
             retry.attempt,
@@ -977,6 +979,7 @@ class GeminiGatewayRelay:
             usage.get("input_tokens"),
             usage.get("output_tokens"),
             usage.get("cached_tokens"),
+            usage.get("estimated_cached_tokens"),
         )
 
     def _gateway_response(

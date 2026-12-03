@@ -41,6 +41,7 @@ from .claude_code_backend import _terminate_process_tree
 from .cli_process import END_OF_OUTPUT, CliLineReader, apply_pinned_exec_cwd, cli_exec_timeout_seconds, prefer_oom_kill
 from .final_answer import FINAL_ANSWER_PROMPT, FINAL_ANSWER_TURNS
 from .gemini_gateway_relay import GeminiGatewayRelay
+from .tool_process_log import TOOL_PROCESS_LOG_ENV, ToolProcessCallLog, call_logging_requested
 from .playwright_mcp import playwright_mcp_is_available, playwright_mcp_server_config
 from .tool_payloads import (
     configured_mcp_env_names,
@@ -279,6 +280,7 @@ class GeminiCliExecutor:
         self._compaction_threshold_ratio = float(compaction_threshold_ratio or 0)
 
         self._gemini_home: str | None = None
+        self._call_log: ToolProcessCallLog | None = None
         self._gemini_session_id: str | None = None
         self._session_prompt = ""
         # The home of an adopted earlier session (``adopt_cli_session``).
@@ -538,13 +540,31 @@ class GeminiCliExecutor:
         # is stopped before the CLI prints its stats still reports its calls.
         # It also sends the CLI's helper calls (compression, loop detection,
         # routing), which name Google models of their own, to the run's model.
-        with GeminiGatewayRelay(
-            self._gemini_base_url,
-            model=self._model_name,
-            timeout_seconds=timeout_seconds,
-            cache_session=id(self),
-        ) as relay:
-            return self._run_gemini_cli(prompt, timeout_seconds=timeout_seconds, relay=relay)
+        self._ensure_gemini_home_and_config()
+        call_log = self._tool_process_call_log()
+        stop = threading.Event()
+        forwarder = call_log.forward_while(stop) if call_log is not None else None
+        try:
+            with GeminiGatewayRelay(
+                self._gemini_base_url,
+                model=self._model_name,
+                timeout_seconds=timeout_seconds,
+                cache_session=id(self),
+            ) as relay:
+                return self._run_gemini_cli(prompt, timeout_seconds=timeout_seconds, relay=relay)
+        finally:
+            stop.set()
+            if forwarder is not None:
+                forwarder.join(timeout=5)
+
+    def _tool_process_call_log(self) -> ToolProcessCallLog | None:
+        """Where the tool server writes its agents' gateway call lines, when this worker collects them."""
+        if not (call_logging_requested() and self._gemini_home):
+            return None
+        path = os.path.join(str(self._gemini_home), "tool_process_calls.log")
+        if self._call_log is None or self._call_log.path != path:
+            self._call_log = ToolProcessCallLog(path)
+        return self._call_log
 
     def _count_relay_usage(self, relay: GeminiGatewayRelay | None, raw_responses: list[Any]) -> int:
         """Report the usage of the answers the relay passed on since the last call.
@@ -1190,6 +1210,8 @@ class GeminiCliExecutor:
             env_payload.setdefault("GEMINI_API_KEY", self._gemini_api_key)
 
         env_payload["CHACK_MCP_PARENT_PID"] = str(os.getpid())
+        if call_logging_requested() and self._gemini_home:
+            env_payload[TOOL_PROCESS_LOG_ENV] = os.path.join(str(self._gemini_home), "tool_process_calls.log")
         return env_payload
 
     @staticmethod

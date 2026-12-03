@@ -42,6 +42,7 @@ from chack_tools.run_lifecycle import (
 from chack_agent.limit_event_state import emit_limit_reached
 from chack_agent.budget_warning_state import budget_status_from_env, inject_budget_warning_from_env
 from chack_agent.thinking_effort import normalize_thinking_effort
+from .tool_process_log import write_calls_to_file
 from .tool_payloads import (
     MCP_INPUT_SCHEMA_ATTRIBUTE,
     CHACK_ALLOWED_TOOLS_JSON_PATH_ENV,
@@ -802,6 +803,8 @@ def main() -> None:
     if transport_hint == "stdio":
         parent_watchdog_stop = _start_parent_watchdog()
     try:
+        # Gateway call lines of the agents these tools start reach the run's log through this file.
+        write_calls_to_file()
         session_id = str(os.environ.get("CHACK_TASK_SESSION_ID", "") or "").strip()
         run_label = str(os.environ.get("CHACK_RUN_LABEL", "") or "").strip() or "Run 1"
         if session_id:
