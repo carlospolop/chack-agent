@@ -223,8 +223,8 @@ models:
     output: 0.95
   deepseek/deepseek-r1-0528:
     input: 0.5
-    cache_read: 0.5
-    output: 2.18
+    cache_read: 0.35
+    output: 2.15
   deepseek/deepseek-v3.1-terminus:
     input: 0.27
     cache_read: 0.27
@@ -238,13 +238,13 @@ models:
     cache_read: 0.27
     output: 0.41
   deepseek/deepseek-v4-flash:
-    input: 0.12
-    cache_read: 0.024
-    output: 0.17
+    input: 0.09
+    cache_read: 0.018
+    output: 0.18
   deepseek/deepseek-v4-flash-0731:
-    input: 0.0456
-    cache_read: 0.035
-    output: 0.27
+    input: 0.13
+    cache_read: 0.125
+    output: 0.23
   deepseek/deepseek-v4-flash-0731:batch:
     input: 0.048
     cache_read: 0.012
@@ -258,13 +258,13 @@ models:
     cache_read: 0.2
     output: 1.5082
   deepseek/deepseek-v4-pro-0813:
-    input: 0.111
-    cache_read: 0.097
-    output: 4.3
+    input: 0.2475
+    cache_read: 0.25
+    output: 4.4
   deepseek/deepseek-v4.1-flash:
     input: 0.051
     cache_read: 0.018
-    output: 0.567
+    output: 0.48
   deepseek/deepseek-v4.1-flash-1017:
     input: 0.02
     cache_read: 0.001
@@ -273,6 +273,10 @@ models:
     input: 0.035
     cache_read: 0.0029
     output: 0.149
+  deepseek/deepseek-v4.1-flash-1017:tee:
+    input: 0.3
+    cache_read: 0.006
+    output: 1.2
   deepseek/deepseek-v4.1-flash:batch:
     input: 0.05
     cache_read: 0.004
@@ -586,12 +590,11 @@ models:
   meta/muse-ember:
     input: 0.1
     cache_read: 0.004
-    cache_write: 0.125
     output: 0.5
   meta/muse-glimmer-30b:
-    input: 0.3
-    cache_read: 0.04
-    output: 1.2
+    input: 0.25
+    cache_read: 0.03
+    output: 1.1
   meta/muse-glimmer-30b:batch:
     input: 0.24
     cache_read: 0.032
@@ -629,13 +632,13 @@ models:
     cache_read: 0.6
     output: 1.8
   minimax/minimax-m3:
-    input: 0.23
-    cache_read: 0.05
-    output: 0.96
+    input: 0.3
+    cache_read: 0.06
+    output: 1.2
   minimax/minimax-m3.1-flash:
-    input: 0.11
-    cache_read: 0.011
-    output: 0.44
+    input: 0.15
+    cache_read: 0.015
+    output: 0.6
   minimax/minimax-m3:batch:
     input: 0.224
     cache_read: 0.0448
@@ -736,14 +739,10 @@ models:
     input: 0.1
     cache_read: 0.01
     output: 0.3
-  moonshotai/kimi-k2-0905:
-    input: 0.6
-    cache_read: 0.6
-    output: 2.5
   moonshotai/kimi-k2.5:
-    input: 0.6
-    cache_read: 0.6
-    output: 3
+    input: 0.5
+    cache_read: 0.15
+    output: 2.5
   moonshotai/kimi-k2.6:
     input: 0.65
     cache_read: 0.15
@@ -1372,9 +1371,9 @@ models:
     cache_read: 0.025
     output: 2
   qwen/qwen3.6-35b-a3b:
-    input: 0.1
-    cache_read: 0.035
-    output: 0.89
+    input: 0.12
+    cache_read: 0.108
+    output: 0.9
   qwen/qwen3.6-flash:
     input: 0.1875
     cache_read: 0.1875
@@ -1445,7 +1444,7 @@ models:
     input: 0.15
     cache_read: 0.0375
     output: 1.875
-  recursive/flint-v1.0:free:
+  recursive/flint-v1.1:free:
     input: 0
     cache_read: 0
     output: 0
@@ -1646,9 +1645,9 @@ models:
     cache_read: 0.0028
     output: 0.28
   xiaomi/mimo-v2.6-flash-mopd:
-    input: 0.5
-    cache_read: 0.05
-    output: 1
+    input: 0.25
+    cache_read: 0.025
+    output: 0.5
   xiaomi/mimo-v2.6-pro:
     input: 0.435
     cache_read: 0.0036
@@ -1702,7 +1701,7 @@ models:
     cache_read: 0.006
     output: 5.8
   z-ai/glm-5.3:
-    input: 0.0699
+    input: 0.0697
     cache_read: 0.0689
     output: 1.4
   z-ai/glm-5.3-flash:
@@ -1713,6 +1712,10 @@ models:
     input: 0.023
     cache_read: 0.009
     output: 0.068
+  z-ai/glm-5.3-flash:tee:
+    input: 0.08
+    cache_read: 0.012
+    output: 0.5
   z-ai/glm-5.3-flashx:
     input: 0.37
     cache_read: 0.075
@@ -1729,6 +1732,10 @@ models:
     input: 0.28
     cache_read: 0.061
     output: 1.249
+  z-ai/glm-5.4:
+    input: 1.4
+    cache_read: 0.26
+    output: 4.4
   z-ai/glm-5v-turbo:
     input: 1.2
     cache_read: 0.24
@@ -1757,9 +1764,13 @@ models:
     input: 0.02
     cache_read: 0.001
     output: 0.2
+  ~deepseek/deepseek-flash-latest:tee:
+    input: 0.3
+    cache_read: 0.006
+    output: 1.2
   ~deepseek/deepseek-pro-latest:
-    input: 0.0999
-    cache_read: 0.0999
+    input: 0.2475
+    cache_read: 0.25
     output: 4.4
   ~deepseek/deepseek-v4-flash-latest:
     input: 0.0456
@@ -1822,6 +1833,10 @@ models:
     cache_read: 0.05
     cache_write: 1.25
     output: 5
+  ~recursive/flint-latest:free:
+    input: 0
+    cache_read: 0
+    output: 0
   ~x-ai/grok-latest:
     input: 2
     cache_read: 0.5
@@ -1830,7 +1845,11 @@ models:
     input: 0.0356
     cache_read: 0.03
     output: 0.0815
+  ~z-ai/glm-flash-latest:tee:
+    input: 0.08
+    cache_read: 0.012
+    output: 0.5
   ~z-ai/glm-latest:
-    input: 0.0698
-    cache_read: 0.0703
-    output: 1.32
+    input: 1.2
+    cache_read: 0.1
+    output: 4
