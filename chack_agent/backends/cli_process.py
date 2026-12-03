@@ -85,6 +85,15 @@ def cli_idle_timeout_seconds(idle_env: str, exec_timeout_seconds: int) -> int:
 
 EXEC_CWD_ENV = "CHACK_EXEC_CWD"
 _EXECUTOR_EXEC_CWD_ATTRIBUTE = "chack_exec_cwd"
+_EXECUTOR_EXEC_ENV_ATTRIBUTE = "chack_exec_env"
+
+
+def exec_env_of(config: object) -> dict[str, str]:
+    """The ``tools.exec_env`` of ``config``: variables only this agent's commands get."""
+    value = getattr(getattr(config, "tools", None), "exec_env", None) or {}
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(item) for key, item in value.items() if item is not None}
 
 
 def pin_exec_cwd(executor: object, config: object) -> None:
@@ -101,12 +110,15 @@ def pin_exec_cwd(executor: object, config: object) -> None:
         value = str(os.environ.get(EXEC_CWD_ENV, "") or "").strip() or os.path.abspath(value)
     try:
         setattr(executor, _EXECUTOR_EXEC_CWD_ATTRIBUTE, value)
+        setattr(executor, _EXECUTOR_EXEC_ENV_ATTRIBUTE, exec_env_of(config))
     except (AttributeError, TypeError):
         pass
 
 
 def apply_pinned_exec_cwd(executor: object, env: dict) -> None:
-    """Set CHACK_EXEC_CWD in a CLI child's ``env`` to the executor's own directory, when it has one."""
+    """Set CHACK_EXEC_CWD in a CLI child's ``env`` to the executor's own directory, when it has one, and add the
+    executor's own ``tools.exec_env``. The child's tool server and commands inherit both."""
+    env.update(getattr(executor, _EXECUTOR_EXEC_ENV_ATTRIBUTE, None) or {})
     value = str(getattr(executor, _EXECUTOR_EXEC_CWD_ATTRIBUTE, "") or "")
     if value:
         env[EXEC_CWD_ENV] = value

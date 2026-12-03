@@ -12,6 +12,10 @@ class ToolsConfig:
 
     exec_enabled: bool = False
     exec_cwd: str = ""
+    # Variables this agent's commands get on top of the process environment. Unlike
+    # ``env`` (exported process-wide), they stay with this agent, so concurrent agents of
+    # one process can each carry their own values (a run-scoped proxy credential).
+    exec_env: dict[str, str] = field(default_factory=dict)
     exec_timeout_seconds: int = 60
     exec_max_output_chars: int = 5000
 
