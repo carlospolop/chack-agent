@@ -131,6 +131,9 @@ class AgentConfig:
     # window. This is never a post-compaction retention ratio: compaction
     # replaces old history with a much smaller native or generated summary.
     compaction_threshold_ratio: float = 0.50
+    # Gemini CLI may start a fresh process after this many tool turns while
+    # retaining the same session and total turn budget. Zero uses its default.
+    gemini_run_turns: int = 0
     compaction_target_ratio: float = 0.20
     compaction_model: str = ""
     main_action: str = ""

@@ -219,6 +219,7 @@ class GeminiCliExecutor:
         serialized_tools_append_names_json: str = "",
         max_context_tokens: int = 0,
         compaction_threshold_ratio: float = 0.75,
+        gemini_run_turns: int = 0,
         gemini_base_url: str = "",
         gemini_headers: dict[str, str] | None = None,
         gateway_env: dict[str, str] | None = None,
@@ -278,6 +279,7 @@ class GeminiCliExecutor:
         )
         self._max_context_tokens = max(0, int(max_context_tokens or 0))
         self._compaction_threshold_ratio = float(compaction_threshold_ratio or 0)
+        self._gemini_run_turns = max(0, int(gemini_run_turns or 0))
 
         self._gemini_home: str | None = None
         self._call_log: ToolProcessCallLog | None = None
@@ -488,6 +490,9 @@ class GeminiCliExecutor:
         """Turns one CLI run may take; 0 when unbounded."""
         if self._max_turns <= 0:
             return 0
+        run_turns = getattr(self, "_gemini_run_turns", 0)
+        if run_turns > 0:
+            return min(self._max_turns, _RUN_TURNS, run_turns)
         if self._compaction_threshold_tokens() > 0:
             return min(self._max_turns, _RUN_TURNS)
         return self._max_turns
@@ -1510,6 +1515,7 @@ def build_executor(
         compaction_threshold_ratio=float(
             getattr(config.agent, "compaction_threshold_ratio", 0.75) or 0.75
         ),
+        gemini_run_turns=int(getattr(config.agent, "gemini_run_turns", 0) or 0),
         gemini_base_url=gateway_route.gemini_base_url if gateway_route is not None else "",
         gemini_headers=gateway_route.headers if gateway_route is not None else None,
         gateway_env=gateway_subprocess_env(config, gateway_route) if gateway_route is not None else None,
