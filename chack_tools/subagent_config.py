@@ -1208,9 +1208,13 @@ def build_subagent_config(
         str(model_overrides.get("primary") or model_name or "").strip(),
         provider=provider,
     )
+    # A gateway-routed parent hands its tool server gateway model names; its sub-agents keep the same route.
+    from chack_agent.llm_gateway import inherited_gateway_api_key_type
+
     model = ModelConfig(
         primary=model_primary,
         provider=provider,
+        api_key_type=str(model_overrides.get("api_key_type") or inherited_gateway_api_key_type()),
         max_context_tokens=int(model_overrides.get("max_context_tokens") or 0),
         social_network=_resolve_alias(
             str(model_overrides.get("social_network") or ""),

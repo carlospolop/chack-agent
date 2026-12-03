@@ -635,6 +635,69 @@ def test_gemini_tool_server_inherits_the_gateway(catalog_requests):
     assert tool_env["LLM_GATEWAY_GEMINI_BASE_URL"] == "https://gateway.example.test"
 
 
+def _tool_server_subagent(monkeypatch, tool_env, **overrides):
+    """The websearcher config the tool server builds from the environment its parent CLI gave it."""
+    from chack_tools.config import ToolsConfig as BaseToolsConfig
+    from chack_tools.subagent_config import build_subagent_config
+
+    for name in list(os.environ):
+        if name.startswith("LLM_GATEWAY_"):
+            monkeypatch.delenv(name, raising=False)
+    for name, value in tool_env.items():
+        monkeypatch.setenv(name, value)
+    return build_subagent_config(
+        BaseToolsConfig(),
+        model_name=tool_env.get("CHACK_WEBSEARCHER_MODEL") or tool_env["CHACK_DEFAULT_MODEL"],
+        model_provider=tool_env["CHACK_MODEL_PROVIDER"],
+        max_turns=5,
+        system_prompt="research",
+        overrides=overrides,
+    )
+
+
+@pytest.mark.parametrize("primary, api_key_type", [("corp/opus-5.5", "gateway"), ("gateway/claude-opus-5-5", "")])
+def test_tool_server_subagents_of_a_gateway_run_stay_on_its_gateway_relay(
+    primary, api_key_type, catalog_requests, monkeypatch
+):
+    # The parent's tool server receives bare gateway model names; the websearcher it starts must still run on the
+    # gateway's Gemini API (through the relay that estimates cache and logs calls), not on the vendor API.
+    parent = _build(build_gemini_executor, _config("gemini", primary, api_key_type=api_key_type))
+    tool_env = parent._gemini_mcp_env_map()
+    assert not tool_env["CHACK_WEBSEARCHER_MODEL"].startswith("gateway/")
+
+    config = _tool_server_subagent(monkeypatch, tool_env)
+    route = get_gateway_route(config)
+    assert route is not None and route.model_name == tool_env["CHACK_WEBSEARCHER_MODEL"]
+    websearcher = _build(build_gemini_executor, config)
+    assert websearcher._gemini_base_url == "https://gateway.example.test"
+    assert websearcher._gemini_api_key == GATEWAY_KEY
+
+
+@pytest.mark.parametrize("builder, provider", [(build_claude_executor, "claude"), (build_codex_executor, "codex")])
+def test_every_cli_backend_tells_its_tool_server_the_run_is_gateway_routed(
+    builder, provider, catalog_requests, monkeypatch
+):
+    executor = _build(builder, _config(provider, "gateway/claude-opus-5-5"))
+    env = executor._build_env()
+    assert env.get("LLM_GATEWAY_ROUTED") == "1"
+
+
+def test_tool_server_subagents_of_a_vendor_run_stay_on_the_vendor(monkeypatch):
+    config = _tool_server_subagent(
+        monkeypatch, {"CHACK_MODEL_PROVIDER": "gemini", "CHACK_DEFAULT_MODEL": "gemini-3-pro"}
+    )
+    assert config.model.api_key_type == ""
+    assert get_gateway_route(config) is None
+
+
+def test_an_explicit_subagent_key_type_wins_over_the_inherited_route(catalog_requests, monkeypatch):
+    parent = _build(build_gemini_executor, _config("gemini", "corp/opus-5.5", api_key_type="gateway"))
+    config = _tool_server_subagent(
+        monkeypatch, parent._gemini_mcp_env_map(), model={"api_key_type": "openrouter"}
+    )
+    assert config.model.api_key_type == "openrouter"
+
+
 def test_gemini_on_a_custom_gateway_without_a_gemini_api_says_which_backend_runs(catalog_requests, caplog):
     with caplog.at_level("WARNING", logger="chack.gemini_cli_backend"):
         executor = _build(build_gemini_executor, _config("gemini", "gateway/claude-opus-5-5", gateway_type="custom"))

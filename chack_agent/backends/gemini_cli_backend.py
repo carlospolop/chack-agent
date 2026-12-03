@@ -1189,6 +1189,7 @@ class GeminiCliExecutor:
             "OPENROUTER_HTTP_REFERER",
             "OPENROUTER_APP_NAME",
             "LLM_GATEWAY_TYPE",
+            "LLM_GATEWAY_ROUTED",
             "LLM_GATEWAY_BASE_URL",
             "LLM_GATEWAY_ANTHROPIC_BASE_URL",
             "LLM_GATEWAY_GEMINI_BASE_URL",
