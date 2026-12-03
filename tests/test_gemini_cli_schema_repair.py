@@ -147,11 +147,11 @@ def fake_gemini(tmp_path, monkeypatch):
     return Fake()
 
 
-def _executor(schema=SCHEMA):
+def _executor(schema=SCHEMA, *, gemini_run_turns=0, max_turns=4, max_context_tokens=0):
     config = ChackConfig(
-        model=ModelConfig(primary="gemini-3-flash", provider="gemini"),
-        agent=AgentConfig(main_action="test", sub_action="test", output_schema_json=schema, output_schema_name="answer"),
-        session=SessionConfig(max_turns=4),
+        model=ModelConfig(primary="gemini-3-flash", provider="gemini", max_context_tokens=max_context_tokens),
+        agent=AgentConfig(main_action="test", sub_action="test", output_schema_json=schema, output_schema_name="answer", gemini_run_turns=gemini_run_turns),
+        session=SessionConfig(max_turns=max_turns),
         tools=ToolsConfig(exec_enabled=True, task_steps_manager_enabled=False, native_web_search_enabled=False),
         credentials=CredentialsConfig(gemini_api_key="fake-key"),
         logging=LoggingConfig(),
@@ -159,7 +159,7 @@ def _executor(schema=SCHEMA):
         env={},
     )
     return gemini_cli_backend.build_executor(
-        config, system_prompt="system", max_turns=4, memory_max_messages=10, memory_reset_to_messages=5
+        config, system_prompt="system", max_turns=max_turns, memory_max_messages=10, memory_reset_to_messages=5
     )
 
 
@@ -179,6 +179,23 @@ def test_drifted_answer_is_repaired_in_the_same_session_and_both_turns_are_count
     assert sum(item["input_tokens"] for item in usage) == 2100
     assert sum(item["output_tokens"] for item in usage) == 70
     assert [step[0].tool_input["tool_id"] for step in result["intermediate_steps"]] == ["t1", "t2"]
+
+
+def test_scoped_run_chunks_continue_the_same_session_and_repair_the_answer(fake_gemini):
+    fake_gemini.script([
+        _turn_limit_run(),
+        _run(json.dumps(DRIFTED), tool_id="t2"),
+        _run(json.dumps(VALID), tool_id="t3"),
+    ])
+
+    result = _executor(gemini_run_turns=2, max_turns=5, max_context_tokens=100_000).invoke({"input": "Assess the service."})
+
+    assert json.loads(result["output"]) == VALID
+    assert fake_gemini.turn_budgets == [2, 2, 2]
+    assert all(call[call.index("-r") + 1] == "gem-1" for call in fake_gemini.calls[1:])
+    assert "Continue the task" in fake_gemini.prompts[1]
+    assert "'result' is a required property" in fake_gemini.prompts[2]
+    assert [step[0].tool_input["tool_id"] for step in result["intermediate_steps"]] == ["t1", "t2", "t3"]
 
 
 def test_valid_answer_is_not_repaired(fake_gemini):
