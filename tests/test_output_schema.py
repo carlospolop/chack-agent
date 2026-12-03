@@ -256,6 +256,50 @@ def test_bare_answer_is_not_wrapped_when_the_root_has_other_fields():
     assert "required property" in error
 
 
+_RESEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "result": {
+            "type": "object",
+            "properties": {"assessment": {"type": "string"}, "candidates": {"type": "array", "items": {"type": "string"}}},
+            "required": ["assessment", "candidates"],
+            "additionalProperties": False,
+        },
+    },
+    "required": ["result"],
+    "additionalProperties": False,
+}
+
+
+def test_a_bare_or_misnamed_answer_is_put_under_the_only_root_object():
+    inner = {"assessment": "imapd, no version", "candidates": ["CVE-1"]}
+    for answer in (
+        json.dumps(inner),
+        json.dumps({"network_product_vulnerability_research": inner}),
+        json.dumps({"network_product_vulnerability_research": inner}) + '\n{"note": "all endpoints probed"}',
+    ):
+        normalized, error = MODULE.validate_schema_output(answer, _RESEARCH_SCHEMA)
+
+        assert error == ""
+        assert json.loads(normalized) == {"result": inner}
+
+
+def test_json_sharing_no_field_with_the_root_object_is_not_taken_as_the_answer():
+    for answer in ({"tool": "run_shell", "args": {"cmd": "id"}}, {"progress": {"done": 3}}):
+        output, error = MODULE.validate_schema_output(json.dumps(answer), _RESEARCH_SCHEMA)
+
+        assert output == json.dumps(answer)
+        assert "'result' is a required property (at the top level)" in error
+
+
+def test_a_misnamed_answer_that_is_incomplete_still_reports_what_is_missing():
+    answer = json.dumps({"research": {"assessment": "imapd"}})
+
+    _, error = MODULE.validate_schema_output(answer, _RESEARCH_SCHEMA)
+
+    assert "'candidates' is a required property (at result)" in error
+
+
 _STEPS_SCHEMA = {
     "type": "object",
     "properties": {

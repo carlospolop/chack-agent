@@ -224,6 +224,30 @@ def _wrap_single_array_root(data: Any, schema: dict[str, Any]) -> Any:
     return data
 
 
+def _wrap_single_object_root(data: Any, schema: dict[str, Any]) -> Any:
+    """Put a bare or misnamed answer under the root's only property when that is an object.
+
+    Some models answer ``{"result": {...}}`` schemas with the inner object
+    itself, or with it under another name (often the schema's). Either is moved
+    only when it shares a field with the inner object, so unrelated JSON (a
+    tool call, a progress note) still fails validation as it is.
+    """
+    properties = schema.get("properties")
+    if schema.get("type") != "object" or not isinstance(properties, dict) or len(properties) != 1:
+        return data
+    (key, prop_schema), = properties.items()
+    fields = prop_schema.get("properties") if isinstance(prop_schema, dict) else None
+    if not isinstance(data, dict) or key in data or not isinstance(fields, dict) or not fields:
+        return data
+    if len(data) == 1:
+        (inner,) = data.values()
+        if isinstance(inner, dict) and set(inner) & set(fields):
+            return {key: inner}
+    if set(data) & set(fields):
+        return {key: data}
+    return data
+
+
 def _normalize_root_object_schema(schema: dict[str, Any]) -> dict[str, Any]:
     if "type" in schema:
         return schema
@@ -298,6 +322,7 @@ class JsonSchemaOutput(AgentOutputSchemaBase):
                 raise ModelBehaviorError(f"Invalid JSON output: {exc}") from exc
 
         data = _wrap_single_array_root(data, self._schema)
+        data = _wrap_single_object_root(data, self._schema)
         try:
             import jsonschema  # type: ignore
 
