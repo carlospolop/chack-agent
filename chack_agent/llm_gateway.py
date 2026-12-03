@@ -83,6 +83,12 @@ LLM_GATEWAY_ENV_GEMINI_BASE_URL = "LLM_GATEWAY_GEMINI_BASE_URL"
 LLM_GATEWAY_ENV_API_KEY = "LLM_GATEWAY_API_KEY"
 LLM_GATEWAY_ENV_HEADERS = "LLM_GATEWAY_HEADERS"
 LLM_GATEWAY_ENV_MODEL_MAP = "LLM_GATEWAY_MODEL_MAP"
+# Set when the run's own model is routed through the custom gateway. The models
+# the tool server hands its sub-agents (websearcher, subchack, ...) are already
+# gateway names without the ``gateway/`` prefix, so they would otherwise run
+# straight on a vendor API: without the gateway's relay, cache estimates and
+# call lines.
+LLM_GATEWAY_ENV_ROUTED = "LLM_GATEWAY_ROUTED"
 
 LLM_GATEWAY_ENV_NAMES = (
     LLM_GATEWAY_ENV_TYPE,
@@ -92,6 +98,7 @@ LLM_GATEWAY_ENV_NAMES = (
     LLM_GATEWAY_ENV_API_KEY,
     LLM_GATEWAY_ENV_HEADERS,
     LLM_GATEWAY_ENV_MODEL_MAP,
+    LLM_GATEWAY_ENV_ROUTED,
 )
 
 _CATALOG_TTL_SECONDS = 3600.0
@@ -253,6 +260,12 @@ def uses_custom_gateway_route(*, provider: str, model_name: str, api_key_type: s
     if _clean(api_key_type).lower() in _GATEWAY_API_KEY_TYPES:
         return True
     return _clean(model_name).lower().startswith(GATEWAY_MODEL_PREFIX)
+
+
+def inherited_gateway_api_key_type(environ: Mapping[str, str] | None = None) -> str:
+    """The ``api_key_type`` a sub-agent started by a gateway-routed run's tool server keeps ("" otherwise)."""
+
+    return "gateway" if (environ if environ is not None else os.environ).get(LLM_GATEWAY_ENV_ROUTED) == "1" else ""
 
 
 def _credential(config: ChackConfig, attribute: str, env_name: str) -> str:
@@ -680,6 +693,7 @@ def gateway_subprocess_env(config: ChackConfig, route: GatewayRoute) -> dict[str
         LLM_GATEWAY_ENV_BASE_URL: settings.base_url,
         LLM_GATEWAY_ENV_ANTHROPIC_BASE_URL: settings.anthropic_base_url,
         LLM_GATEWAY_ENV_API_KEY: settings.api_key,
+        LLM_GATEWAY_ENV_ROUTED: "1",
     }
     if settings.gemini_base_url:
         env[LLM_GATEWAY_ENV_GEMINI_BASE_URL] = settings.gemini_base_url
