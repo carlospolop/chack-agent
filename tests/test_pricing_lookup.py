@@ -15,6 +15,20 @@ def _table(**models):
     return PricingTable(models={name: ModelPricing(*rates) for name, rates in models.items()})
 
 
+def test_loaded_pricing_is_independent_and_reflects_file_edits(tmp_path):
+    path = tmp_path / "pricing.yaml"
+    path.write_text("models: {test-model: {input: 1}}\n", encoding="utf-8")
+
+    first = load_pricing(str(path))
+    first.models["test-model"].input = 9
+    first.models["other"] = ModelPricing(1, 0, 0)
+
+    assert load_pricing(str(path)).models == {"test-model": ModelPricing(1, 0, 0)}
+
+    path.write_text("models: {test-model: {input: 2}}\n", encoding="utf-8")
+    assert load_pricing(str(path)).models["test-model"].input == 2
+
+
 def test_openrouter_routing_names_cost_the_vendor_rate():
     table = _table(**{"openai/gpt-6-sol": (5.0, 0.5, 30.0)})
 

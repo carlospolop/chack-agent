@@ -122,8 +122,3 @@ jobs:
           INPUT_GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: |
           python -m chack_agent.github_action
-
-      - name: Show Agent Output
-        run: |
-          echo "=== AGENT OUTPUT ==="
-          echo "${{ steps.run.outputs.final-message }}"

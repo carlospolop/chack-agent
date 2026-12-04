@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import json
-import os
 import unittest
 
 import pytest
-from unittest.mock import patch, MagicMock
 
 from chack_agent.backends.tool_payloads import serialize_tools_payload, deserialize_tools_payload
 
@@ -101,7 +99,6 @@ class TestCopilotBackendToolEnvSetup(unittest.TestCase):
         from chack_agent.backends.copilot_cli_backend import CopilotCliExecutor
         from chack_agent.backends.tool_payloads import (
             CHACK_TOOLS_OVERRIDE_B64_ENV,
-            CHACK_TOOLS_APPEND_B64_ENV,
         )
 
         executor = CopilotCliExecutor(

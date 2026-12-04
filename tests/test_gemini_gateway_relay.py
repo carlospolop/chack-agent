@@ -391,7 +391,6 @@ def test_a_fast_answer_keeps_its_own_status():
 def test_a_connection_the_gateway_drops_is_tried_again(monkeypatch):
     import socket
 
-    import chack_agent.backends.gemini_gateway_relay as relay_module
 
     monkeypatch.setattr(transient_retry, "BASE_DELAY_SECONDS", 0.01)
     calls = []
@@ -432,7 +431,6 @@ def test_a_connection_the_gateway_drops_is_tried_again(monkeypatch):
 def test_an_unreachable_gateway_is_tried_a_bounded_number_of_times(monkeypatch):
     import socket
 
-    import chack_agent.backends.gemini_gateway_relay as relay_module
 
     monkeypatch.setattr(transient_retry, "BASE_DELAY_SECONDS", 0.01)
     attempts = []

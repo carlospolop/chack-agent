@@ -6,7 +6,6 @@ answers it with an error, so no model is called.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import threading

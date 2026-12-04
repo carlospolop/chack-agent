@@ -2730,7 +2730,6 @@ def test_administrator_async_cancel_terminates_registered_running_process(tmp_pa
     root = tmp_path / "cancel-process"
     root.mkdir()
     started = root / "started"
-    release = root / "release"
 
     class FakeResearchTool:
         name = "scientific_research"

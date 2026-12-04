@@ -211,7 +211,6 @@ def test_load_config_rejects_malformed_gateway_headers(monkeypatch, tmp_path):
 
 
 def test_codex_is_launched_with_its_gateway_retry_allowance():
-    from chack_agent.backends import codex_backend
 
     executor = _build(_config("codex", "gpt-6-sol", "openrouter", openrouter_api_key=OPENROUTER_KEY))
     executor._ensure_codex_home_and_config()
@@ -224,7 +223,6 @@ def test_codex_is_launched_with_its_gateway_retry_allowance():
 
 
 def test_claude_is_launched_with_its_retry_allowance_unless_the_caller_set_one(monkeypatch):
-    from chack_agent.backends import claude_code_backend
 
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription-token")
     monkeypatch.delenv("CLAUDE_CODE_MAX_RETRIES", raising=False)

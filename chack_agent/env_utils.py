@@ -11,45 +11,6 @@ def _resolve_path(base_dir: str, value: str) -> str:
     return os.path.normpath(os.path.join(base_dir, value))
 
 
-def _write_aws_profiles(profiles: dict) -> Optional[str]:
-    if not profiles:
-        return None
-    home_dir = os.path.expanduser("~")
-    aws_dir = os.path.join(home_dir, ".aws")
-    try:
-        os.makedirs(aws_dir, exist_ok=True)
-    except OSError:
-        aws_dir = os.path.join("/tmp", "chack-aws")
-        os.makedirs(aws_dir, exist_ok=True)
-    creds_path = os.path.join(aws_dir, "credentials")
-    config_path = os.path.join(aws_dir, "config")
-
-    with open(creds_path, "w", encoding="utf-8") as handle:
-        for name, values in profiles.items():
-            if not isinstance(values, dict):
-                continue
-            access_key = values.get("aws_access_key_id", "")
-            secret_key = values.get("aws_secret_access_key", "")
-            if not access_key or not secret_key:
-                continue
-            handle.write(f"[{name}]\n")
-            handle.write(f"aws_access_key_id = {access_key}\n")
-            handle.write(f"aws_secret_access_key = {secret_key}\n\n")
-
-    with open(config_path, "w", encoding="utf-8") as handle:
-        for name, values in profiles.items():
-            if not isinstance(values, dict):
-                continue
-            region = values.get("aws_region", "") or values.get("region", "")
-            if not region:
-                continue
-            profile_name = "default" if name == "default" else f"profile {name}"
-            handle.write(f"[{profile_name}]\n")
-            handle.write(f"region = {region}\n\n")
-
-    return aws_dir
-
-
 def _ensure_aws_dir() -> Optional[str]:
     home_dir = os.path.expanduser("~")
     aws_dir = os.path.join(home_dir, ".aws")

@@ -1313,7 +1313,6 @@ return{text,textLen:text.length,buttons:labels,links,hasStop,completed,planning,
         force_at = hard_deadline - force_window
         previous = ""
         stable_polls = 0
-        last_answer_change_at = started_monotonic
         last_progress_at = 0.0
         forced_answer = False
         force_baseline = ""
@@ -1383,7 +1382,6 @@ return{text,textLen:text.length,buttons:labels,links,hasStop,completed,planning,
             else:
                 stable_polls = 0
                 previous = answer
-                last_answer_change_at = now
                 self._write_partial(partial_path, answer)
             now = time.monotonic()
             if now - last_progress_at >= 60:
@@ -1566,7 +1564,6 @@ return{text,textLen:text.length,buttons:labels,links,hasStop,completed,planning,
                     if (type(exc).__name__ == "TargetClosedError"
                             and not re.fullmatch(r"https://chatgpt\.com/c/[a-zA-Z0-9-]+/?", conversation_url)):
                         raise
-                    pass
                 conversation_url = str(page.url or conversation_url)
                 self._write_json(
                     run_state_path,

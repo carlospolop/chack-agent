@@ -9,11 +9,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import Counter
 from pathlib import Path
 from time import time
-from typing import Any, Callable, List, Mapping
+from typing import TYPE_CHECKING, Any, Callable, List, Mapping
 from uuid import uuid4
 
 from .config import ToolsConfig as BaseToolsConfig
 from .research_artifacts import research_artifacts_master_root
+
+if TYPE_CHECKING:
+    from chack_agent.config import ChackConfig
 
 
 _ACTIVE_RESEARCHER_RESPONSE_COLLECTOR: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
@@ -1181,7 +1184,6 @@ def build_subagent_config(
         LoggingConfig,
         ModelConfig,
         SessionConfig,
-        ToolsConfig as AgentToolsConfig,
     )
 
     def _resolve_alias(name: str, *, provider: str, fallback: str = "") -> str:

@@ -29,7 +29,7 @@ jobs:
       - name: Install build tools
         run: |
           python -m pip install --upgrade pip
-          pip install build
+          pip install build pytest
 
       - name: Build distributions
         run: python -m build
@@ -37,8 +37,20 @@ jobs:
       - name: Install wheel and smoke test import
         run: |
           pip install dist/*.whl
-          python - <<'PY'
+          python -I - <<'PY'
           from chack_tools import Toolset, ToolsConfig
           tools = Toolset(ToolsConfig(), model_provider="openai").tools
           print(f"Loaded {len(tools)} tools")
           PY
+
+      - name: Test runtime regressions
+        env:
+          CHACK_PRICING_AUTO_REFRESH: "0"
+        run: >-
+          python -m pytest -q
+          tests/test_code_cli_backends.py
+          tests/test_github_action.py
+          tests/test_model_aliases.py
+          tests/test_pricing_lookup.py
+          tests/test_pricing_refresh.py
+          tests/test_required_tool_calls.py

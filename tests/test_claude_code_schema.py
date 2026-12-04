@@ -595,7 +595,7 @@ def test_claude_prompt_maps_custom_tools_to_exact_mcp_names() -> None:
         ["read_context_lines", "search_context", "mark_check_checked"]
     )
 
-    prompt = executor._compose_prompt("audit checks")
+    executor._compose_prompt("audit checks")
 
     assert "`read_context_lines` -> `mcp__chack_tools__read_context_lines`" in executor._cacheable_system_prompt
     assert "`search_context` -> `mcp__chack_tools__search_context`" in executor._cacheable_system_prompt
@@ -608,7 +608,7 @@ def test_claude_task_manager_policy_uses_exact_mcp_name() -> None:
     executor._require_task_steps_manager_init_first = True
     executor._allowed_tools_json = json.dumps(["task_steps_manager"])
 
-    prompt = executor._compose_prompt("audit checks")
+    executor._compose_prompt("audit checks")
 
     assert "call `mcp__chack_tools__task_steps_manager`" in executor._cacheable_system_prompt
 
@@ -649,7 +649,7 @@ def test_claude_save_policy_forbids_internal_store_writes() -> None:
     executor = _build_executor("")
     executor._allowed_tools_json = json.dumps(["save_discovered_vulnerability"])
 
-    prompt = executor._compose_prompt("audit checks")
+    executor._compose_prompt("audit checks")
 
     assert "Never write directly to AISEC_LOCAL_VULN_STORE_PATH" in executor._cacheable_system_prompt
     assert "/tmp/aisec_local_vulnerabilities_*" in executor._cacheable_system_prompt

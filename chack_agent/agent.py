@@ -87,7 +87,6 @@ from .usage_observer import (
     set_usage_observer,
 )
 from .limit_event_state import (
-    emit_limit_reached,
     reset_active_limit_event_callback,
     set_active_limit_event_callback,
 )
@@ -95,7 +94,6 @@ from .budget_warning_state import (
     budget_prompt_warning,
     export_budget_env,
     export_spent_usd_env,
-    inject_budget_warning,
     reset_budget_context,
     set_budget_context,
     update_spent_usd,
@@ -849,31 +847,14 @@ class Chack:
         )
         return any(tool.endswith(suffix) or normalized_tool.endswith(suffix) for suffix in suffixes)
 
-    def _missing_required_tool_names(self, steps, required_tool_names: Sequence[str]) -> list[str]:
-        called = [self._tool_name(step) for step in steps]
-        return self._missing_required_tool_names_from_called(
-            called,
-            required_tool_names,
-        )
-
     def _missing_required_tool_names_from_counter(
         self,
         counts: Counter[str],
         required_tool_names: Sequence[str],
     ) -> list[str]:
-        return self._missing_required_tool_names_from_called(
-            list(counts),
-            required_tool_names,
-        )
-
-    def _missing_required_tool_names_from_called(
-        self,
-        called: Sequence[str],
-        required_tool_names: Sequence[str],
-    ) -> list[str]:
         missing: list[str] = []
         for required_name in required_tool_names:
-            if not any(self._tool_name_satisfies_required(tool, required_name) for tool in called):
+            if not any(self._tool_name_satisfies_required(tool, required_name) for tool in counts):
                 missing.append(required_name)
         return missing
 

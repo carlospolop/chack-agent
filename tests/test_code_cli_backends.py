@@ -154,12 +154,25 @@ def test_kimi_reads_only_new_usage_from_each_execution_of_a_resumed_session(fake
         }
 
 
-def test_qwen_uses_local_provider_usage_spans_without_duplicating_terminal_receipt(fake_cli, monkeypatch):
+@pytest.mark.parametrize("unlink_fails", [False, True])
+def test_qwen_uses_local_provider_usage_spans_without_duplicating_terminal_receipt(
+    fake_cli, monkeypatch, caplog, unlink_fails,
+):
     from chack_agent.live_cost_state import reset_active_usage_sink, set_active_usage_sink
 
     monkeypatch.setenv("FAKE_KIND", "qwen")
     monkeypatch.setenv("FAKE_QWEN_SPANS", "1")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://not-used.example.test")
+    if unlink_fails:
+        unlink = Path.unlink
+
+        def fail_receipt_unlink(path, *args, **kwargs):
+            if path.name == "usage-telemetry.json" and path.exists():
+                raise PermissionError("test receipt unlink failure")
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", fail_receipt_unlink)
+
     executor = build_executor(config("qwen", exec_enabled=False), system_prompt="Be concise.", max_turns=4,
                               memory_max_messages=4, memory_reset_to_messages=2)
     seen = []
@@ -172,7 +185,10 @@ def test_qwen_uses_local_provider_usage_spans_without_duplicating_terminal_recei
     assert seen == [("actual-model", 15, 2, 3, 5)]
     [response] = result["raw_result"].raw_responses
     assert response["usage"]["input_tokens_details"]["cache_write_tokens"] == 5
-    assert not list(fake_cli.parent.glob("qwen-home/**/usage-telemetry.json"))
+    warning = "Could not remove Qwen's temporary usage receipt"
+    assert (warning in caplog.text) == unlink_fails
+    if not unlink_fails:
+        assert not list(fake_cli.parent.glob("qwen-home/**/usage-telemetry.json"))
 
 
 @pytest.mark.parametrize("backend", ["kimi", "qwen"])

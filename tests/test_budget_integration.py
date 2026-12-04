@@ -9,11 +9,8 @@ These tests verify that the actual code paths used by subprocess backends
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import os
 import time
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -157,7 +154,6 @@ class TestEnvPropagation:
 
     def test_claude_backend_propagates_budget_env_keys(self):
         """Claude Code backend _mcp_env_map includes all budget keys."""
-        from chack_agent.backends.claude_code_backend import ClaudeCodeExecutor
 
         executor = _make_stub_claude_executor()
         env_map = executor._mcp_env_map()
@@ -294,7 +290,6 @@ class TestComposePromptEndToEnd:
     """
 
     def test_claude_compose_prompt_with_budget(self):
-        from chack_agent.backends.claude_code_backend import ClaudeCodeExecutor
 
         executor = _make_stub_claude_executor()
         # Simulate what agent.py does: append budget warning to user input
@@ -319,7 +314,6 @@ class TestComposePromptEndToEnd:
         assert "Runtime budget" in composed
 
     def test_codex_compose_prompt_with_budget(self):
-        from chack_agent.backends.codex_backend import CodexExecutor
 
         executor = _make_stub_codex_executor()
         user_input = "Analyze the code"
@@ -334,7 +328,6 @@ class TestComposePromptEndToEnd:
         assert "BUDGET" in composed
 
     def test_copilot_compose_prompt_with_budget(self):
-        from chack_agent.backends.copilot_cli_backend import CopilotCliExecutor
 
         executor = _make_stub_copilot_executor()
         user_input = "Check this code"

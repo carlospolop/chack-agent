@@ -18,7 +18,7 @@ from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from .config import ToolsConfig
 from .subagent_config import (
@@ -29,7 +29,6 @@ from .subagent_config import (
     create_research_master_dir,
     create_subagent_session_id,
     end_researcher_response_collection,
-    enforce_prompt_str_or_list_schema,
     inherit_subagent_limits,
     normalize_researcher_response_payload,
     normalize_subagent_prompts,
@@ -2839,11 +2838,6 @@ def _response_has_useful_evidence(
                     has_verified_artifact = True
                     break
     return bool(has_full_review or has_verified_artifact)
-
-
-def _researcher_response_is_terminal_and_parseable(response: dict[str, Any]) -> bool:
-    """Compatibility predicate for normalized terminal researcher payloads."""
-    return isinstance(response, dict) and response.get("research_worked") is True
 
 
 def _administrator_synthesis_is_valid(payload: dict[str, Any]) -> bool:

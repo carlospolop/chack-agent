@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Optional, Tuple, List
 from urllib.error import HTTPError, URLError
@@ -281,16 +282,23 @@ def _build_pricing_table(raw_models: Dict[str, Dict[str, float]]) -> PricingTabl
     return PricingTable(models=models)
 
 
+@lru_cache(maxsize=4)
+def _parse_pricing(contents: str) -> PricingTable:
+    raw = yaml.safe_load(contents) or {}
+    return _build_pricing_table(raw.get("models", {}) or {})
+
+
 def load_pricing(path: str) -> PricingTable:
-    raw_models: Dict[str, Dict[str, float]] = {}
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            raw = yaml.safe_load(handle) or {}
-        raw_models = raw.get("models", {}) or {}
+            contents = handle.read()
     except OSError:
-        raw_models = {}
+        return PricingTable(models={})
 
-    return _build_pricing_table(raw_models)
+    # Key by contents so callers see edits immediately, even at the same path.
+    # Each caller still owns its mutable table and rates.
+    models = {name: replace(rates) for name, rates in _parse_pricing(contents).models.items()}
+    return PricingTable(models=models)
 
 
 def resolve_pricing_path(refresh: bool = True) -> str:

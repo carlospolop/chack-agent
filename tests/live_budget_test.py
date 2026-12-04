@@ -17,7 +17,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 # Add project root to path
@@ -207,7 +206,7 @@ def run_codex():
             if any(w in check_text.lower() for w in ["budget", "warning", "time", "cost", "limit"]):
                 print("\n✅ CODEX: Model acknowledged budget context")
                 return True
-            print(f"\n⚠️  CODEX: Unexpected response")
+            print("\n⚠️  CODEX: Unexpected response")
             return False
     except subprocess.TimeoutExpired:
         print("\n❌ CODEX: Timed out after 90s")
@@ -287,7 +286,7 @@ def run_copilot():
             if any(w in check_text.lower() for w in ["budget", "warning", "time", "cost", "limit"]):
                 print("\n✅ COPILOT: Model acknowledged budget context")
                 return True
-            print(f"\n⚠️  COPILOT: Unexpected response")
+            print("\n⚠️  COPILOT: Unexpected response")
             return False
     except subprocess.TimeoutExpired:
         print("\n❌ COPILOT: Timed out after 90s")

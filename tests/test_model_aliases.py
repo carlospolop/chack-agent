@@ -2,9 +2,11 @@ import os
 import tempfile
 import textwrap
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from chack_agent import Chack
+from chack_agent import model_aliases
 from chack_agent.config import load_config, resolve_api_key_type
 from chack_agent.model_aliases import (
     ANTHROPIC_CHEAP_BUT_QUALITY,
@@ -15,6 +17,37 @@ from chack_agent.model_aliases import (
     resolve_backend_alias,
     resolve_model_alias,
 )
+
+
+def test_alias_refresh_reuses_fallback_during_outage_then_recovers(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(model_aliases, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(model_aliases, "_REMOTE_URL", "https://aliases.example")
+    monkeypatch.setattr(model_aliases, "_REMOTE_CACHE_SECONDS", 300)
+    monkeypatch.setattr(model_aliases, "_REMOTE_CACHE_REFRESH_AT", 0.0)
+    monkeypatch.setattr(model_aliases, "_REMOTE_MODEL_CACHE", None)
+    monkeypatch.setattr(model_aliases, "_REMOTE_BACKEND_CACHE", None)
+    monkeypatch.setattr(model_aliases, "_REMOTE_EFFORT_CACHE", None)
+    response = {
+        "model_aliases": {"OPENAI_BEST_QUALITY": "remote-model"},
+        "backend_aliases": {},
+        "thinking_efforts": {"OPENAI_BEST_QUALITY": "low"},
+    }
+
+    with patch.object(model_aliases, "_load_remote_aliases", side_effect=[None, response, None]) as fetch:
+        assert model_aliases._get_model_aliases() == get_default_model_aliases()
+        model_aliases._get_backend_aliases()
+        model_aliases._get_thinking_efforts()
+        fetch.assert_called_once()
+
+        now += 5
+        assert model_aliases._get_model_aliases()["OPENAI_BEST_QUALITY"] == "remote-model"
+        assert model_aliases._get_thinking_efforts()["OPENAI_BEST_QUALITY"] == "low"
+        assert fetch.call_count == 2
+
+        now += 300
+        assert model_aliases._get_model_aliases()["OPENAI_BEST_QUALITY"] == "remote-model"
+        assert fetch.call_count == 3
 
 
 class ModelAliasResolutionTests(unittest.TestCase):

@@ -630,7 +630,7 @@ class CodeCliExecutor:
                         try:
                             qwen_telemetry.unlink(missing_ok=True)
                         except OSError:
-                            _LOGGER.warning("Could not remove Qwen's temporary usage receipt")
+                            _LOG.warning("Could not remove Qwen's temporary usage receipt")
                 self._record_qwen_usage(qwen_terminal_usage, spans, raw)
         if stopped_after_result and not terminal_error:
             code = 0

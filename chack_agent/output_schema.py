@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 from agents.agent_output import AgentOutputSchemaBase, ensure_strict_json_schema
 from agents.exceptions import ModelBehaviorError
@@ -349,7 +349,7 @@ class JsonSchemaOutput(AgentOutputSchemaBase):
                 # Re-validate after the fix attempt.  If it still fails, raise.
                 try:
                     jsonschema.validate(instance=data, schema=self._schema)
-                except jsonschema.ValidationError as exc2:
+                except jsonschema.ValidationError:
                     # One last attempt: apply all fixes together.
                     data = _coerce_types(
                         _filter_invalid_array_items(

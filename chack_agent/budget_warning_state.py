@@ -14,7 +14,6 @@ from __future__ import annotations
 import contextvars
 import os
 import time
-from typing import Optional
 
 from chack_tools.run_lifecycle import active_task_session_id, read_live_cost
 

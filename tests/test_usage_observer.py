@@ -4,12 +4,11 @@ import pytest
 
 from chack_agent.usage_observer import observe
 
-from tests.test_run_lifecycle import (  # noqa: F401  (fixture)
+from tests.test_run_lifecycle import (
     _IncompleteLiveCostChack,
     _LiveCostChack,
-    _fallback_config,
     _live_cost_config,
-    isolated_run_state,
+    isolated_run_state as isolated_run_state,
 )
 
 
