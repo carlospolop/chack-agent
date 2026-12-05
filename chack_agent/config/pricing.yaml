@@ -28,9 +28,9 @@ models:
     cache_read: 0.03
     output: 3
   amazon/nova-2-lite-v1:
-    input: 0.3
-    cache_read: 0.3
-    output: 2.5
+    input: 0.33
+    cache_read: 0.33
+    output: 2.75
   amazon/nova-lite-v1:
     input: 0.06
     cache_read: 0.06
@@ -47,10 +47,6 @@ models:
     input: 0.8
     cache_read: 0.8
     output: 3.2
-  anthracite-org/magnum-v4-72b:
-    input: 2.5
-    cache_read: 2.5
-    output: 5
   anthropic/claude-fable-5:
     input: 10
     cache_read: 1
@@ -230,9 +226,9 @@ models:
     cache_read: 0.27
     output: 1
   deepseek/deepseek-v3.2:
-    input: 0.26
-    cache_read: 0.13
-    output: 0.38
+    input: 0.259
+    cache_read: 0.14
+    output: 0.8
   deepseek/deepseek-v3.2-exp:
     input: 0.27
     cache_read: 0.27
@@ -254,15 +250,15 @@ models:
     cache_read: 0.00686
     output: 0.6468
   deepseek/deepseek-v4-pro:
-    input: 0.89
-    cache_read: 0.2
-    output: 1.5069
+    input: 0.52404
+    cache_read: 0.22
+    output: 1.5639
   deepseek/deepseek-v4-pro-0813:
-    input: 0.2941
-    cache_read: 0.29
+    input: 0.1307
+    cache_read: 0.13
     output: 4.4
   deepseek/deepseek-v4.1-flash:
-    input: 0.0505
+    input: 0.0503
     cache_read: 0.018
     output: 0.48
   deepseek/deepseek-v4.1-flash-1017:
@@ -480,9 +476,9 @@ models:
     cache_read: 0.05
     output: 0.1
   google/gemma-4-26b-a4b-it:
-    input: 0.0765
-    cache_read: 0.0425
-    output: 0.255
+    input: 0.0675
+    cache_read: 0.0375
+    output: 0.225
   google/gemma-4-26b-a4b-it:free:
     input: 0
     cache_read: 0
@@ -504,9 +500,9 @@ models:
     cache_read: 0
     output: 0
   gryphe/mythomax-l2-13b:
-    input: 0.3
-    cache_read: 0.2
-    output: 0.5
+    input: 0.08
+    cache_read: 0.08
+    output: 0.11
   ibm-granite/granite-4.2-8b:
     input: 0.06
     cache_read: 0.015
@@ -555,10 +551,6 @@ models:
     input: 0
     cache_read: 0
     output: 0
-  mancer/weaver:
-    input: 0.3
-    cache_read: 0.3
-    output: 0.5
   meta-llama/llama-3.1-70b-instruct:
     input: 0.72
     cache_read: 0.72
@@ -748,9 +740,9 @@ models:
     cache_read: 0.15
     output: 2.5
   moonshotai/kimi-k2.6:
-    input: 0.65
-    cache_read: 0.15
-    output: 3.41
+    input: 0.95
+    cache_read: 0.16
+    output: 4
   moonshotai/kimi-k2.7-code:
     input: 0.63
     cache_read: 0.15
@@ -758,7 +750,7 @@ models:
   moonshotai/kimi-k3:
     input: 0.192
     cache_read: 0.182
-    output: 16
+    output: 15.9
   moonshotai/kimi-k3.1-pro:
     input: 0.253
     cache_read: 0.18
@@ -1176,9 +1168,9 @@ models:
     cache_read: 0.5
     output: 30
   openai/gpt-oss-120b:
-    input: 0.03
-    cache_read: 0.03
-    output: 0.187
+    input: 0.09
+    cache_read: 0.09
+    output: 0.36
   openai/gpt-oss-120b:batch:
     input: 0.0296
     cache_read: 0.0296
@@ -1358,9 +1350,9 @@ models:
     cache_read: 0.3
     output: 3.6
   qwen/qwen3.5-9b:
-    input: 0.085
-    cache_read: 0.0765
-    output: 0.125
+    input: 0.083
+    cache_read: 0.075
+    output: 0.122
   qwen/qwen3.5-flash-02-23:
     input: 0.065
     cache_read: 0.065
@@ -1379,9 +1371,9 @@ models:
     cache_read: 0.025
     output: 2
   qwen/qwen3.6-35b-a3b:
-    input: 0.116
-    cache_read: 0.104
-    output: 0.867
+    input: 0.117
+    cache_read: 0.105
+    output: 0.878
   qwen/qwen3.6-flash:
     input: 0.1875
     cache_read: 0.1875
@@ -1443,6 +1435,10 @@ models:
     input: 0.15
     cache_read: 0.016
     output: 0.47
+  qwen/qwen4-35b-a3b:
+    input: 0.06
+    cache_read: 0.003
+    output: 0.36
   qwen/qwen4-max:
     input: 1.425
     cache_read: 0.07125
@@ -1508,6 +1504,10 @@ models:
     input: 0
     cache_read: 0
     output: 0
+  stealth/tinsel-alpha:
+    input: 0
+    cache_read: 0
+    output: 0
   stepfun/step-3.7-flash:
     input: 0.2
     cache_read: 0.04
@@ -1533,9 +1533,9 @@ models:
     cache_read: 0.033
     output: 0.528
   tencent/hy4:
-    input: 0.417
-    cache_read: 0.021
-    output: 1.2505
+    input: 0.834
+    cache_read: 0.042
+    output: 2.501
   tencent/hy4-flash:
     input: 0.07
     cache_read: 0.003
@@ -1576,14 +1576,14 @@ models:
     input: 0.36
     cache_read: 0.08
     output: 0.96
+  tngtech/deepseek-r1t2-chimera:
+    input: 1
+    cache_read: 0.02
+    output: 2.625
   typesafe/jev-router:
     input: -1000000
     cache_read: -1000000
     output: -1000000
-  undi95/remm-slerp-l2-13b:
-    input: 0.3
-    cache_read: 0.2
-    output: 0.5
   upstage/solar-mini-4-5:
     input: 0.01
     cache_read: 0.001
@@ -1765,11 +1765,11 @@ models:
     cache_read: 0.006
     output: 1.2
   ~deepseek/deepseek-pro-latest:
-    input: 0.2941
-    cache_read: 0.29
+    input: 0.1307
+    cache_read: 0.13
     output: 4.4
   ~deepseek/deepseek-v4-flash-latest:
-    input: 0.0456
+    input: 0.0458
     cache_read: 0.035
     output: 0.27
   ~google/gemini-carbon-latest:
