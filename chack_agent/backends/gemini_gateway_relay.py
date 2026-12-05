@@ -21,12 +21,16 @@ compression, loop detection, routing, summaries), which a gateway may not
 serve or a profile never chose. The relay sends every call to the run's model.
 
 An unstreamed answer can take longer than the Gemini CLI waits for response
-headers, so a slow streaming call gets its event-stream headers early and
-blank keepalive lines until the answer, or the gateway's error, arrives.
+headers (60 seconds), so a slow model call gets its headers early and
+keepalive whitespace until the answer, or the gateway's error, arrives: blank
+lines between server-sent events for a streaming call, and whitespace before
+the JSON answer for an unstreamed ``:generateContent`` call, which the CLI's
+helper work (chat compression, summaries) uses and which a slow gateway
+answers in well over a minute.
 
 Each gateway call has its own time limit (``CHACK_GEMINI_RELAY_REQUEST_TIMEOUT_SECONDS``,
-never more than the run's limit), well below a run's. A streaming model call
-with no answer after half that limit (``_HEDGE_AFTER_SHARE``) gets one duplicate
+never more than the run's limit), well below a run's. A model call (streaming
+or not) with no answer after half that limit (``_HEDGE_AFTER_SHARE``) gets one duplicate
 request sent alongside it (a hedge), while the first keeps waiting: whichever
 answers first with a success reaches the CLI and the other's connection is
 closed. A call never has more than these two requests in flight, and both end at
@@ -1136,8 +1140,7 @@ class GeminiGatewayRelay:
             return
         if urllib.parse.urlsplit(url).path.endswith(_UNARY_METHOD):
             # A model answer: read it whole to count its tokens before the CLI gets it.
-            reply = self._read_answer(url, body, headers, handler.command)
-            self._send(handler, reply.status, reply.headers, reply.body)
+            self._forward_stream(handler, url, body, headers, streaming=False)
             return
         retry = self._retry(url, body)
         response, sent_body = self._gateway_response(url, body, headers, handler.command, retry)
@@ -1155,9 +1158,15 @@ class GeminiGatewayRelay:
             self._log_call(sent_body, status, retry)
 
     def _forward_stream(
-        self, handler: BaseHTTPRequestHandler, url: str, body: bytes | None, headers: dict[str, str]
+        self,
+        handler: BaseHTTPRequestHandler,
+        url: str,
+        body: bytes | None,
+        headers: dict[str, str],
+        *,
+        streaming: bool = True,
     ) -> None:
-        """Answers a streaming call, keeping the CLI's connection alive while the gateway works.
+        """Answers a model call, keeping the CLI's connection alive while the gateway works.
 
         The Gemini CLI gives up on a response whose headers take over a minute,
         or whose body stalls for five, and a long model answer through the
@@ -1167,8 +1176,13 @@ class GeminiGatewayRelay:
         went out is sent as the Gemini API's error JSON, which the CLI raises
         with the error's status code; so is a transient failure that outlasted
         the relay's retries, so the CLI does not retry it once more.
+
+        An unstreamed call (``streaming=False``) is kept alive the same way with
+        JSON headers and whitespace before its JSON answer. A gateway error after
+        those headers is sent as the Gemini API's error JSON too; the CLI, which
+        finds no text in it, treats it as an empty answer.
         """
-        reply, headers_sent = self._hedged_call(handler, url, body, headers)
+        reply, headers_sent = self._hedged_call(handler, url, body, headers, streaming=streaming)
         if reply is None:
             reply = _error_reply(
                 504,
@@ -1176,7 +1190,9 @@ class GeminiGatewayRelay:
                 f"gateway gave no answer within {self._timeout_seconds * (1 + _HEDGE_AFTER_SHARE):g}s, "
                 f"a duplicate request sent after {self._timeout_seconds * _HEDGE_AFTER_SHARE:g}s included",
             )
-        if not headers_sent and not (reply.status in TRANSIENT_STATUSES and self._retries_spent):
+        if not headers_sent and not (
+            streaming and reply.status in TRANSIENT_STATUSES and self._retries_spent
+        ):
             self._send(handler, reply.status, reply.headers, reply.body)
             return
         if not headers_sent:
@@ -1198,8 +1214,10 @@ class GeminiGatewayRelay:
         url: str,
         body: bytes | None,
         headers: dict[str, str],
+        *,
+        streaming: bool = True,
     ) -> tuple["_Reply | None", bool]:
-        """A streaming call's answer, or None when none of its requests answered by its deadline.
+        """A model call's answer, or None when none of its requests answered by its deadline.
 
         Sends the call once and, when it has no answer after ``_HEDGE_AFTER_SHARE``
         of the limit, once more alongside it, never more than these two. The
@@ -1208,8 +1226,10 @@ class GeminiGatewayRelay:
         the deadline (the hedge point plus the whole limit): their attempts'
         socket timeouts end there and they start no attempt after it.
 
-        Keeps the CLI's connection alive meanwhile, sending the event-stream
-        headers once the call has taken ``keepalive_after_seconds``. Returns
+        Keeps the CLI's connection alive meanwhile, sending the response headers
+        (event-stream, or JSON for an unstreamed call) once the call has taken
+        ``keepalive_after_seconds`` and a newline every ``keepalive_every_seconds``
+        after them. Returns
         whether those headers have gone out. Everything a call tracks is its
         own, so concurrent calls share no state here.
         """
@@ -1225,7 +1245,8 @@ class GeminiGatewayRelay:
 
             def call() -> None:
                 try:
-                    reply = self._stream_reply(url, body, headers, handler.command, deadline, control)
+                    answer = self._stream_reply if streaming else self._read_answer
+                    reply = answer(url, body, headers, handler.command, deadline, control)
                 except Exception as exc:  # the CLI must get an answer
                     if not control.cancelled:
                         _LOGGER.warning("Gemini gateway relay failed on %s: %s", url, exc)
@@ -1275,7 +1296,7 @@ class GeminiGatewayRelay:
                 if now >= keepalive_at:
                     if not headers_sent:
                         handler.send_response(200)
-                        handler.send_header("Content-Type", "text/event-stream")
+                        handler.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
                         handler.send_header("Transfer-Encoding", "chunked")
                         handler.end_headers()
                         headers_sent = True

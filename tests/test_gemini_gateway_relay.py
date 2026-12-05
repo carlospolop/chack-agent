@@ -286,8 +286,10 @@ def _slow_gateway(delay, status=200, payload=None):
     return server
 
 
-def _stream_with_timing(relay_url, body=b'{"contents": []}'):
-    """POSTs a streaming call; returns status, content type, seconds to headers, and body chunks."""
+def _stream_with_timing(
+    relay_url, body=b'{"contents": []}', path="/v1beta/models/bakkt/glm-5.2:streamGenerateContent?alt=sse"
+):
+    """POSTs a model call (streaming by default); returns status, content type, seconds to headers, and body chunks."""
 
     import http.client
 
@@ -296,7 +298,7 @@ def _stream_with_timing(relay_url, body=b'{"contents": []}'):
     started = time.monotonic()
     connection.request(
         "POST",
-        "/v1beta/models/bakkt/glm-5.2:streamGenerateContent?alt=sse",
+        path,
         body=body,
         headers={"Content-Type": "application/json"},
     )
@@ -372,6 +374,80 @@ def test_a_slow_gateway_error_reaches_the_cli_as_an_error_with_its_status(
     assert status == 200
     error = json.loads(chunks[-1])["error"]
     assert error["code"] == expected_code
+    assert usage == []
+
+
+UNARY_PATH = "/v1beta/models/gemini-3.1-pro-preview-customtools:generateContent"
+
+
+def test_a_slow_unstreamed_answer_keeps_the_cli_connection_alive_until_it_arrives():
+    """The Gemini CLI's helper calls (chat compression, summaries) are unstreamed
+    and also dropped when their headers take over a minute; a slow answer gets
+    JSON headers early and whitespace before the JSON, which still parses whole."""
+
+    server = _slow_gateway(1.5)
+    try:
+        relay = GeminiGatewayRelay(
+            f"http://127.0.0.1:{server.server_address[1]}",
+            model="bakkt/deepseek-v4.1-flash",
+            keepalive_after_seconds=0.2,
+            keepalive_every_seconds=0.2,
+        )
+        with relay:
+            status, content_type, headers_after, chunks = _stream_with_timing(relay.base_url, path=UNARY_PATH)
+            usage = relay.take_usage()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert status == 200
+    assert content_type == "application/json"
+    assert headers_after < 1.0
+    assert len(chunks) >= 3
+    body = b"".join(chunks)
+    keepalive, brace, _ = body.partition(b"{")
+    assert keepalive and not keepalive.strip()
+    assert json.loads(body) == ANSWER
+    assert usage == [{"input_tokens": 120, "output_tokens": 30, "cached_tokens": 0}]
+
+
+def test_a_quick_unstreamed_answer_is_sent_as_it_is():
+    server = _slow_gateway(0)
+    try:
+        with GeminiGatewayRelay(f"http://127.0.0.1:{server.server_address[1]}", keepalive_after_seconds=5) as relay:
+            status, content_type, _, chunks = _stream_with_timing(relay.base_url, path=UNARY_PATH)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert status == 200
+    assert content_type == "application/json"
+    assert b"".join(chunks).startswith(b"{")
+    assert json.loads(b"".join(chunks)) == ANSWER
+
+
+@pytest.mark.parametrize("delay, keepalive_after, expected_status", [(0.6, 0.1, 200), (0, 5.0, 400)])
+def test_an_unstreamed_gateway_error_carries_its_code_before_or_after_keepalives(
+    delay, keepalive_after, expected_status
+):
+    error_body = b'{"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "bad request"}}'
+    server = _slow_gateway(delay, 400, error_body)
+    try:
+        relay = GeminiGatewayRelay(
+            f"http://127.0.0.1:{server.server_address[1]}",
+            keepalive_after_seconds=keepalive_after,
+            keepalive_every_seconds=0.1,
+        )
+        with relay:
+            status, _, _, chunks = _stream_with_timing(relay.base_url, path=UNARY_PATH)
+            usage = relay.take_usage()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # Once keepalives went out the status is already 200; the body is still the API error.
+    assert status == expected_status
+    assert json.loads(b"".join(chunks))["error"]["code"] == 400
     assert usage == []
 
 
@@ -1152,7 +1228,8 @@ def test_each_failed_or_retried_call_is_logged_with_its_size_latency_and_tokens_
     [
         (0.0, 2.0, "streamGenerateContent", 200, "answered", 0.0),
         (0.2, 2.0, "streamGenerateContent", 200, "answered", 0.18),
-        (0.5, 0.15, "generateContent", 502, "timeout", 0.13),
+        # Model calls are kept alive and hedged; a plain forwarded call shows the relay's own timeout.
+        (0.5, 0.15, "countTokens", 502, "timeout", 0.13),
     ],
     ids=["fast-answer", "slow-answer", "timeout"],
 )
