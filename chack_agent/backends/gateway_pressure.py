@@ -6,8 +6,11 @@ embedding application that limits how many agents run at once can register a
 listener here to slow launches while the gateway struggles.
 
 ``notify(kind, detail)`` calls every listener with one of ``TIMEOUT`` (a call
-got no answer within its limit), ``RATE_LIMITED`` (HTTP 429) or ``UNAVAILABLE``
-(a 5xx answer or a dropped connection). A listener that raises is logged and
+ended without an answer within its limit; a hedged call whose duplicate request
+answered is not one), ``RATE_LIMITED`` (HTTP 429), ``UNAVAILABLE`` (a 5xx
+answer or a dropped connection) or ``ANSWERED`` (a model call got its answer,
+once per call, so a listener can tell a rate of stalls from a count). Listeners
+must ignore kinds they do not know. A listener that raises is logged and
 skipped; it never affects the call.
 """
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import Callable
 TIMEOUT = "timeout"
 RATE_LIMITED = "rate_limited"
 UNAVAILABLE = "unavailable"
+ANSWERED = "answered"
 
 Listener = Callable[[str, str], None]
 

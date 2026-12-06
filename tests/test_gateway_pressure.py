@@ -27,7 +27,13 @@ def heard(monkeypatch):
         gateway_pressure.remove_listener(listener)
 
 
-def test_a_call_the_gateway_never_answers_is_reported_as_a_timeout_even_when_the_retry_succeeds(heard):
+def _wait_for(heard, count):
+    deadline = time.monotonic() + 2
+    while len(heard) < count and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def test_a_stalled_call_its_duplicate_request_answers_is_reported_answered_not_timed_out(heard):
     server, calls, release = _silent_gateway(answer_from_call=2)
     try:
         relay = GeminiGatewayRelay(
@@ -44,9 +50,29 @@ def test_a_call_the_gateway_never_answers_is_reported_as_a_timeout_even_when_the
 
     assert status == 200
     assert json.loads(b"".join(chunks).partition(b"data: ")[2]) == ANSWER
-    deadline = time.monotonic() + 2
-    while not heard and time.monotonic() < deadline:
-        time.sleep(0.05)
+    assert len(calls) == 2  # the first request hung and the hedge answered
+    _wait_for(heard, 1)
+    time.sleep(0.2)
+    assert [kind for kind, _ in heard] == [gateway_pressure.ANSWERED]
+
+
+def test_a_call_none_of_whose_requests_answer_is_reported_as_one_timeout(heard):
+    server, calls, release = _silent_gateway(answer_from_call=99)
+    try:
+        relay = GeminiGatewayRelay(
+            f"http://127.0.0.1:{server.server_address[1]}",
+            timeout_seconds=3840,
+            request_timeout_seconds=0.4,
+            keepalive_after_seconds=0.1,
+            keepalive_every_seconds=0.1,
+        )
+        with relay:
+            _stream_with_timing(relay.base_url)
+    finally:
+        _stop(server, release)
+
+    _wait_for(heard, 1)
+    time.sleep(0.3)
     assert [kind for kind, _ in heard] == [gateway_pressure.TIMEOUT]
 
 
@@ -66,7 +92,7 @@ def test_rate_limits_and_unavailable_answers_are_reported(heard, status, kind):
     assert heard and {k for k, _ in heard} == {kind}
 
 
-def test_a_good_answer_reports_nothing_and_a_failing_listener_never_breaks_the_call(heard):
+def test_a_good_answer_reports_only_answered_and_a_failing_listener_never_breaks_the_call(heard):
     def broken(kind, detail):
         raise RuntimeError("listener bug")
 
@@ -76,7 +102,8 @@ def test_a_good_answer_reports_nothing_and_a_failing_listener_never_breaks_the_c
     try:
         with GeminiGatewayRelay(f"http://127.0.0.1:{ok.server_address[1]}") as relay:
             assert _post(f"{relay.base_url}/v1beta/models/m:generateContent")[0] == 200
-        assert heard == []
+        assert [kind for kind, _ in heard] == [gateway_pressure.ANSWERED]
+        heard.clear()
         with GeminiGatewayRelay(f"http://127.0.0.1:{server.server_address[1]}") as relay:
             assert _post(f"{relay.base_url}/v1beta/models/m:generateContent")[0] == 503
     finally:

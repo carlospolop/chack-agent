@@ -1283,9 +1283,7 @@ class GeminiGatewayRelay:
                     outcome = "both_failed" if failure is not None else "both_timeout"
                     break
                 if "hedge" not in controls and now >= hedge_at:
-                    gateway_pressure.notify(
-                        gateway_pressure.TIMEOUT, f"no answer from {url} within {round(hedge_after, 1)}s"
-                    )
+                    # Not reported yet: the duplicate request may still answer the call.
                     _LOGGER.warning(
                         "Gemini gateway gave no answer to %s within %ss; sending it once more alongside the first",
                         url,
@@ -1312,6 +1310,7 @@ class GeminiGatewayRelay:
                 if 200 <= answer.status < 300:
                     winner, reply = name, answer
                     outcome = f"{name}_won"
+                    gateway_pressure.notify(gateway_pressure.ANSWERED, url)
                     break
                 if not answer.timed_out:
                     # The relay's own timeout comes only at the deadline: it is no answer.
@@ -1324,6 +1323,8 @@ class GeminiGatewayRelay:
                     if "hedge" not in controls:
                         hedge_at = time.monotonic()
                         continue
+                    if failure is None:
+                        gateway_pressure.notify(gateway_pressure.TIMEOUT, f"no answer from {url}")
                     reply = failure
                     outcome = "both_failed" if failure is not None else "both_timeout"
                     break
