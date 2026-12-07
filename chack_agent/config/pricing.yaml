@@ -226,9 +226,9 @@ models:
     cache_read: 0.27
     output: 1
   deepseek/deepseek-v3.2:
-    input: 0.259
-    cache_read: 0.14
-    output: 0.8
+    input: 0.28
+    cache_read: 0.028
+    output: 0.42
   deepseek/deepseek-v3.2-exp:
     input: 0.27
     cache_read: 0.27
@@ -254,8 +254,8 @@ models:
     cache_read: 0.2
     output: 1.5069
   deepseek/deepseek-v4-pro-0813:
-    input: 0.1307
-    cache_read: 0.13
+    input: 0.3
+    cache_read: 0.3
     output: 4.4
   deepseek/deepseek-v4.1-flash:
     input: 0.0503
@@ -469,8 +469,8 @@ models:
     output: 0.15
   google/gemma-3-27b-it:
     input: 0.08
-    cache_read: 0.04
-    output: 0.45
+    cache_read: 0.08
+    output: 0.16
   google/gemma-3-4b-it:
     input: 0.05
     cache_read: 0.05
@@ -1339,9 +1339,9 @@ models:
     cache_read: 0.025
     output: 2
   qwen/qwen3.6-35b-a3b:
-    input: 0.107
-    cache_read: 0.097
-    output: 0.805
+    input: 0.12
+    cache_read: 0.108
+    output: 0.9
   qwen/qwen3.6-flash:
     input: 0.1875
     cache_read: 0.1875
@@ -1669,9 +1669,9 @@ models:
     cache_read: 0.0689
     output: 1.4
   z-ai/glm-5.3-flash:
-    input: 0.15
+    input: 0.0356
     cache_read: 0.03
-    output: 0.5
+    output: 0.0815
   z-ai/glm-5.3-flash:batch:
     input: 0.023
     cache_read: 0.009
@@ -1733,8 +1733,8 @@ models:
     cache_read: 0.006
     output: 1.2
   ~deepseek/deepseek-pro-latest:
-    input: 0.1307
-    cache_read: 0.13
+    input: 0.3
+    cache_read: 0.3
     output: 4.4
   ~deepseek/deepseek-v4-flash-latest:
     input: 0.0458
