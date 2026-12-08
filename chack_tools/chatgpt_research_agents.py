@@ -57,6 +57,14 @@ _MODE_TOOL_NAMES: dict[Mode, str] = {
     "pro": "prochatgpt_researcher",
     "xhigh": "chatgptxhigh",
 }
+# Keep the hydration wait in sync with the composer used to send the prompt.
+# ChatGPT has shipped more than one editable element for this control.
+_COMPOSER_SELECTORS = (
+    "#prompt-textarea",
+    "div.ProseMirror[contenteditable='true']",
+    "[contenteditable='true'][data-virtualkeyboard='true']",
+    "textarea[placeholder]",
+)
 _REMOTE_METADATA_FIELDS = {
     "mode",
     "started_at",
@@ -559,17 +567,17 @@ class ChatGPTWebResearchAgentTool:
 
     @staticmethod
     def _composer(page):
-        selectors = (
-            "#prompt-textarea",
-            "div.ProseMirror[contenteditable='true']",
-            "[contenteditable='true'][data-virtualkeyboard='true']",
-            "textarea[placeholder]",
-        )
-        for selector in selectors:
+        for selector in _COMPOSER_SELECTORS:
             locator = page.locator(selector)
             if locator.count() and locator.first.is_visible():
                 return locator.first
         raise ChatGPTWebResearchError("ChatGPT composer was not found; the Chrome profile may be signed out or the UI changed.")
+
+    @staticmethod
+    def _wait_for_composer(page) -> None:
+        page.wait_for_selector(
+            ", ".join(_COMPOSER_SELECTORS), state="visible", timeout=30000
+        )
 
     @staticmethod
     def _clear_stale_attachments(page) -> None:
@@ -826,11 +834,7 @@ class ChatGPTWebResearchAgentTool:
                     pass
                 page.wait_for_timeout(2000 * attempt)
                 page.reload(wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_selector(
-                    "#prompt-textarea, div.ProseMirror[contenteditable='true']",
-                    state="visible",
-                    timeout=30000,
-                )
+                self._wait_for_composer(page)
                 page.wait_for_timeout(1500)
         assert last_error is not None
         raise ChatGPTWebResearchError(
@@ -1507,10 +1511,7 @@ return{text,textLen:text.length,buttons:labels,links,hasStop,completed,planning,
                     record_owned_page(page)
                     page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=60000)
                     # React hydrates after domcontentloaded; confirm the real composer.
-                    page.wait_for_selector(
-                        "#prompt-textarea, div.ProseMirror[contenteditable='true']",
-                        state="visible", timeout=30000,
-                    )
+                    self._wait_for_composer(page)
                     page.wait_for_timeout(1500)
                     if self.mode != "deep":
                         selected_mode_metadata = self._select_reasoning_mode_with_retry(page)
