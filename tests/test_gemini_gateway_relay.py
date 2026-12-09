@@ -206,6 +206,36 @@ def test_the_relay_counts_each_model_answer_it_passes_on(gateway):
     assert again == []
 
 
+def test_a_cli_that_exits_between_calls_is_dropped_quietly(gateway, capsys, caplog):
+    """The CLI exited after its last answer and reset the kept-alive connection
+    while the relay waited for its next request: no traceback, as production
+    logged at the end of a run."""
+
+    import http.client
+    import socket
+
+    base_url, _, _ = gateway
+    with caplog.at_level("DEBUG", logger="chack.gemini_gateway_relay"):
+        with GeminiGatewayRelay(base_url) as relay:
+            port = int(relay.base_url.rsplit(":", 1)[1])
+            client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            client.request("POST", "/v1beta/models/m:generateContent", body=b'{"contents": []}',
+                           headers={"Content-Type": "application/json"})
+            answer = client.getresponse()
+            assert answer.status == 200 and answer.read()
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+            client.close()
+            deadline = time.monotonic() + 10
+            seen_errors = ""
+            while time.monotonic() < deadline and "closed its relay connection" not in caplog.text:
+                seen_errors += capsys.readouterr().err
+                time.sleep(0.05)
+            seen_errors += capsys.readouterr().err
+
+    assert "closed its relay connection" in caplog.text
+    assert "Traceback" not in seen_errors and "ConnectionResetError" not in seen_errors
+
+
 def test_a_cli_that_goes_away_mid_answer_is_dropped_quietly(capsys, caplog):
     """The relay was still writing an answer when the CLI was killed (a timed
     out or cancelled run): no traceback, as production logged after a timeout."""
