@@ -27,6 +27,10 @@ models:
     input: 1
     cache_read: 0.03
     output: 3
+  amazon/ergo-1.0:tee:
+    input: 0.765
+    cache_read: 0.0256275
+    output: 2.385
   amazon/nova-2-lite-v1:
     input: 0.33
     cache_read: 0.33
@@ -234,9 +238,9 @@ models:
     cache_read: 0.018
     output: 0.18
   deepseek/deepseek-v4-flash-0731:
-    input: 0.06
-    cache_read: 0.015
-    output: 0.18
+    input: 0.0458
+    cache_read: 0.035
+    output: 0.27
   deepseek/deepseek-v4-flash-0731:batch:
     input: 0.048
     cache_read: 0.012
@@ -254,8 +258,8 @@ models:
     cache_read: 0.3
     output: 4.4
   deepseek/deepseek-v4.1-flash:
-    input: 0.0503
-    cache_read: 0.018
+    input: 0.12
+    cache_read: 0.0024
     output: 0.48
   deepseek/deepseek-v4.1-flash-1017:
     input: 0.02
@@ -332,6 +336,10 @@ models:
     input: 0.25
     cache_read: 0.25
     output: 1.5
+  google/gemini-3.1-flash-lite-image:batch:
+    input: 0.125
+    cache_read: 0.0125
+    output: 0.75
   google/gemini-3.1-flash-lite-preview:
     input: 0.25
     cache_read: 0.025
@@ -447,6 +455,14 @@ models:
     input: 1.5
     cache_read: 1.5
     output: 7.5
+  google/gemini-nano-banana-2.1:batch:
+    input: 0.75
+    cache_read: 0.075
+    output: 3.75
+  google/gemini-nano-banana-3:
+    input: 1.5
+    cache_read: 1.5
+    output: 7.5
   google/gemini-omni-1.1-flash:
     input: 1.5
     cache_read: 1.5
@@ -468,21 +484,21 @@ models:
     cache_read: 0.08
     output: 0.16
   google/gemma-3-4b-it:
-    input: 0.04
-    cache_read: 0.02
-    output: 0.05
+    input: 0.05
+    cache_read: 0.05
+    output: 0.1
   google/gemma-4-26b-a4b-it:
-    input: 0.04455
-    cache_read: 0.0125
-    output: 0.16335
+    input: 0.0765
+    cache_read: 0.03825
+    output: 0.2295
   google/gemma-4-26b-a4b-it:free:
     input: 0
     cache_read: 0
     output: 0
   google/gemma-4-26b-a4b-it:tee:
-    input: 0.045
-    cache_read: 0.0045
-    output: 0.165
+    input: 0.0433
+    cache_read: 0.011691
+    output: 0.159
   google/gemma-4-31b-it:
     input: 0.2
     cache_read: 0.2
@@ -491,6 +507,10 @@ models:
     input: 0
     cache_read: 0
     output: 0
+  google/gemma-4-31b-it:tee:
+    input: 0.096
+    cache_read: 0.05664
+    output: 0.296
   google/lyria-3-clip-preview:
     input: 0
     cache_read: 0
@@ -588,6 +608,10 @@ models:
     cache_read: 0.004
     cache_write: 0.125
     output: 0.5
+  meta/muse-ember-1.1:free:
+    input: 0
+    cache_read: 0
+    output: 0
   meta/muse-glimmer-30b:
     input: 0.3
     cache_read: 0.04
@@ -785,9 +809,9 @@ models:
     cache_read: 0.075
     output: 0.4
   nvidia/nemotron-3-ultra-550b-a55b:
-    input: 0.25
-    cache_read: 0.1
-    output: 2
+    input: 0.6
+    cache_read: 0.12
+    output: 2.4
   nvidia/nemotron-3-ultra-550b-a55b:free:
     input: 0
     cache_read: 0
@@ -1278,9 +1302,9 @@ models:
     cache_read: 0.1
     output: 1
   qwen/qwen3-coder-30b-a3b-instruct:
-    input: 0.07
-    cache_read: 0.07
-    output: 0.28
+    input: 0.15
+    cache_read: 0.15
+    output: 0.6
   qwen/qwen3-coder-flash:
     input: 0.195
     cache_read: 0.039
@@ -1314,6 +1338,10 @@ models:
     input: 0.26
     cache_read: 0.26
     output: 2.6
+  qwen/qwen3.5-27b:tee:
+    input: 0.18
+    cache_read: 0.018
+    output: 1.5
   qwen/qwen3.5-35b-a3b:
     input: 0.14
     cache_read: 0.05
@@ -1340,12 +1368,16 @@ models:
     cache_write: 0.375
     output: 1.8
   qwen/qwen3.6-27b:
-    input: 0.25
-    cache_read: 0.025
+    input: 0.249
+    cache_read: 0.09462
+    output: 2.43
+  qwen/qwen3.6-27b:tee:
+    input: 0.249
+    cache_read: 0.09462
     output: 2.43
   qwen/qwen3.6-35b-a3b:
-    input: 0.12
-    cache_read: 0.108
+    input: 0.1
+    cache_read: 0.05
     output: 0.9
   qwen/qwen3.6-flash:
     input: 0.1875
@@ -1368,10 +1400,10 @@ models:
     cache_write: 1.84375
     output: 4.425
   qwen/qwen3.7-plus:
-    input: 0.32
-    cache_read: 0.064
-    cache_write: 0.4
-    output: 1.28
+    input: 0.2208
+    cache_read: 0.0448
+    cache_write: 0.2752
+    output: 0.8808
   qwen/qwen3.7-plus:batch:
     input: 0.23
     cache_read: 0.23
@@ -1388,10 +1420,15 @@ models:
     input: 0.16
     cache_read: 0.04
     output: 2
+  qwen/qwen3.8-27b:tee:
+    input: 0.034
+    cache_read: 0.01632
+    output: 1.25
   qwen/qwen3.8-flash:
-    input: 0.15
-    cache_read: 0.016
-    output: 0.47
+    input: 0.113
+    cache_read: 0.014
+    cache_write: 0.177
+    output: 0.382
   qwen/qwen3.8-max-0902:
     input: 2
     cache_read: 0.25
@@ -1481,10 +1518,6 @@ models:
     input: 0
     cache_read: 0
     output: 0
-  stealth/tinsel-alpha:
-    input: 0
-    cache_read: 0
-    output: 0
   stepfun/step-3.7-flash:
     input: 0.2
     cache_read: 0.04
@@ -1538,13 +1571,13 @@ models:
     cache_read: 0.17
     output: 4.05
   thinkingmachines/inkling-2-mini:
-    input: 0.02475
-    cache_read: 0.01176
-    output: 0.099
+    input: 0.06
+    cache_read: 0.012
+    output: 0.24
   thinkingmachines/inkling-2-mini:tee:
-    input: 0.025
-    cache_read: 0.0025
-    output: 0.1
+    input: 0.0241
+    cache_read: 0.006989
+    output: 0.0965
   thinkingmachines/inkling-2-small:
     input: 0.15
     cache_read: 0.03
@@ -1674,25 +1707,21 @@ models:
     cache_read: 0.26
     output: 4.4
   z-ai/glm-5.1:tee:
-    input: 0.85
-    cache_read: 0.085
-    output: 2.75
+    input: 0.94
+    cache_read: 0.141
+    output: 2.95
   z-ai/glm-5.2:
     input: 0.007
     cache_read: 0.006
     output: 5.8
-  z-ai/glm-5.2:tee:
-    input: 0.55
-    cache_read: 0.055
-    output: 1.75
   z-ai/glm-5.3:
     input: 0.0697
     cache_read: 0.0689
     output: 1.4
   z-ai/glm-5.3-flash:
-    input: 0.0399
-    cache_read: 0.03
-    output: 0.0784
+    input: 0.042
+    cache_read: 0.041
+    output: 0.184
   z-ai/glm-5.3-flash:batch:
     input: 0.023
     cache_read: 0.009
