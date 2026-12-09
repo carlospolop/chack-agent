@@ -9,13 +9,17 @@ current account may select for the model and sends ``daybreak_blue`` (or
 program gets no Daybreak entry in the catalog, and ``codex exec`` then refuses
 the whole run ("Daybreak is unavailable for model ...").
 
-Therefore Daybreak is enabled per launch only after the account's model
-catalog shows a Daybreak program for the agent's model. ChatGPT credentials
-read the same ``/backend-api/codex/models`` catalog Codex reads; other
-credentials ask ``codex app-server`` (``model/list``). Neither costs inference. The answer is cached in-process and on
-disk under a SHA-256 fingerprint of the credential identity; the credential is
-never stored. A run that still fails with a Daybreak rejection is retried
-without it and the account is remembered as unavailable.
+Therefore every launch enables Daybreak unless the account's model catalog
+says the account or model cannot select it. ChatGPT credentials read the same
+``/backend-api/codex/models`` catalog Codex reads; other credentials ask
+``codex app-server`` (``model/list``). Neither costs inference. The answer is
+cached in-process and on disk under a SHA-256 fingerprint of the credential
+identity; the credential is never stored. A probe that cannot decide (timeout,
+failed request, a catalog without access metadata) still enables Daybreak:
+a launch Codex then refuses is retried without it. A refused launch is
+remembered as unavailable for ``CHACK_CODEX_DAYBREAK_REJECTION_TTL_SECONDS``
+(30 minutes), not for the whole cache TTL, so one misread failure cannot leave
+an account without Daybreak for hours.
 
 ``CHACK_CODEX_DAYBREAK`` selects the behaviour: ``auto`` (default) probes,
 ``off`` never enables it, ``on`` skips the probe but still falls back.
@@ -43,6 +47,7 @@ DAYBREAK_MODE_ENV = "CHACK_CODEX_DAYBREAK"
 DAYBREAK_CACHE_PATH_ENV = "CHACK_CODEX_DAYBREAK_CACHE_PATH"
 DAYBREAK_CACHE_TTL_ENV = "CHACK_CODEX_DAYBREAK_CACHE_TTL_SECONDS"
 DAYBREAK_PROBE_TIMEOUT_ENV = "CHACK_CODEX_DAYBREAK_PROBE_TIMEOUT_SECONDS"
+DAYBREAK_REJECTION_TTL_ENV = "CHACK_CODEX_DAYBREAK_REJECTION_TTL_SECONDS"
 CHATGPT_BASE_URL_ENV = "CHACK_CODEX_CHATGPT_BASE_URL"
 DEFAULT_CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex"
 
@@ -51,6 +56,10 @@ DEFAULT_CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex"
 MIN_CODEX_VERSION = (0, 162, 0)
 DEFAULT_CACHE_TTL_SECONDS = 6 * 3600
 DEFAULT_PROBE_TIMEOUT_SECONDS = 30.0
+DEFAULT_REJECTION_TTL_SECONDS = 30 * 60
+# An undecided probe is not repeated on every launch of the same process
+# (it may have waited for its whole timeout); it is asked again after this.
+UNDECIDED_RETRY_SECONDS = 5 * 60
 
 # Preference order matches Codex's own `ModelAccessPrograms::daybreak()`.
 _DAYBREAK_PROGRAMS = ("daybreak_blue", "daybreak_red")
@@ -103,6 +112,14 @@ def program_from_catalog(models: list[Any], model: str) -> str:
                 return program
         return ""
     return ""
+
+
+def _lists_model(models: list[Any], model: str) -> bool:
+    return any(
+        isinstance(entry, dict)
+        and str(entry.get("model", "") or entry.get("slug", "") or entry.get("id", "")) == model
+        for entry in models or []
+    )
 
 
 def _has_access_metadata(models: list[Any]) -> bool:
@@ -177,8 +194,10 @@ def codex_version(codex_path: str) -> Optional[tuple[int, int, int]]:
             version = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
     except (OSError, subprocess.SubprocessError):
         version = None
-    with _LOCK:
-        _VERSION_CACHE[codex_path] = version
+    if version is not None:
+        # A failed read (timeout, binary mid-install) is asked again next launch.
+        with _LOCK:
+            _VERSION_CACHE[codex_path] = version
     return version
 
 
@@ -237,6 +256,24 @@ def _cache_ttl(env_value: Callable[[str, str], str]) -> float:
         return float(DEFAULT_CACHE_TTL_SECONDS)
 
 
+def _rejection_ttl(env_value: Callable[[str, str], str]) -> float:
+    try:
+        return max(0.0, float(env_value(DAYBREAK_REJECTION_TTL_ENV, "") or DEFAULT_REJECTION_TTL_SECONDS))
+    except (TypeError, ValueError):
+        return float(DEFAULT_REJECTION_TTL_SECONDS)
+
+
+def _fresh(entry: Any, ttl: float, now: float) -> bool:
+    """Whether a cached entry is still valid: its own TTL (rejections, undecided probes) or the cache TTL."""
+    if not isinstance(entry, dict):
+        return False
+    try:
+        limit = min(ttl, float(entry["ttl"])) if "ttl" in entry else ttl
+    except (TypeError, ValueError):
+        limit = ttl
+    return now - float(entry.get("checked_at", 0) or 0) < limit
+
+
 def cache_key(fingerprint: str, model: str, version: Optional[tuple[int, int, int]]) -> str:
     version_text = ".".join(str(part) for part in version) if version else "unknown"
     raw = f"{fingerprint}|{model}|{version_text}"
@@ -261,7 +298,7 @@ def _write_disk_cache(path: str, key: str, entry: dict[str, Any], ttl: float) ->
         data = {
             name: value
             for name, value in data.items()
-            if isinstance(value, dict) and now - float(value.get("checked_at", 0) or 0) < ttl
+            if _fresh(value, ttl, now)
         }
         data[key] = entry
         fd, temp_path = tempfile.mkstemp(prefix=".daybreak_", dir=directory)
@@ -281,10 +318,10 @@ def _cached_entry(
     now = time.time()
     with _LOCK:
         entry = _MEMORY_CACHE.get(key)
-    if entry and now - float(entry.get("checked_at", 0) or 0) < ttl:
+    if _fresh(entry, ttl, now):
         return entry
     entry = _read_disk_cache(_cache_path(env_value)).get(key)
-    if isinstance(entry, dict) and now - float(entry.get("checked_at", 0) or 0) < ttl:
+    if _fresh(entry, ttl, now):
         with _LOCK:
             _MEMORY_CACHE[key] = entry
         return entry
@@ -298,14 +335,17 @@ def remember(
     reason: str,
     env_value: Callable[[str, str], str],
     persist: bool = True,
+    ttl: Optional[float] = None,
 ) -> None:
-    """Record whether Daybreak works for one credential, model and Codex version."""
+    """Record whether Daybreak works for one credential, model and Codex version; ``ttl`` shortens how long."""
     entry = {
         "status": _STATUS_AVAILABLE if program else _STATUS_UNAVAILABLE,
         "program": program,
         "reason": str(reason or "")[:300],
         "checked_at": time.time(),
     }
+    if ttl is not None:
+        entry["ttl"] = float(ttl)
     with _LOCK:
         _MEMORY_CACHE[key] = entry
     if persist:
@@ -357,13 +397,11 @@ def probe_chatgpt_catalog(
     program = program_from_catalog(models, model)
     if program:
         return program, f"catalog offers {program} for {model}"
-    if not any(
-        isinstance(entry, dict) and str(entry.get("slug", "") or entry.get("model", "")) == model
-        for entry in models
-    ):
-        # An explicit model id outside the catalog keeps Codex's automatic
-        # treatment; Daybreak cannot be confirmed for it.
-        return "", f"{model} is not in the account catalog"
+    if not _lists_model(models, model):
+        # An explicit model id outside the catalog says nothing about access.
+        return None, f"{model} is not in the account catalog"
+    if not _has_access_metadata(models):
+        return None, "catalog has no access-program metadata"
     return "", f"catalog offers no Daybreak program for {model}"
 
 
@@ -487,6 +525,8 @@ def probe_catalog(
             # access-program metadata, when the account catalog does not load
             # within its own 5s refresh budget. That says nothing about access.
             return None, "catalog has no access-program metadata"
+        if not _lists_model(models, model):
+            return None, f"{model} is not in the account catalog"
         return "", f"catalog offers no Daybreak program for {model}"
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return None, f"probe failed: {type(exc).__name__}"
@@ -498,6 +538,39 @@ def probe_catalog(
             except Exception:
                 pass
         shutil.rmtree(probe_home, ignore_errors=True)
+
+
+def _probe(
+    codex_path: str,
+    model: str,
+    env: dict[str, str],
+    version: tuple[int, int, int],
+    timeout: float,
+    env_value: Callable[[str, str], str],
+    *,
+    auth_file: str,
+    chatgpt_bearer: str,
+    chatgpt_account_id: str,
+) -> tuple[Optional[str], str]:
+    if chatgpt_bearer and chatgpt_account_id:
+        return probe_chatgpt_catalog(
+            chatgpt_bearer,
+            chatgpt_account_id,
+            model,
+            client_version=version,
+            base_url=str(
+                env_value(CHATGPT_BASE_URL_ENV, DEFAULT_CHATGPT_BASE_URL)
+                or DEFAULT_CHATGPT_BASE_URL
+            ),
+            timeout_seconds=timeout,
+        )
+    return probe_catalog(
+        codex_path,
+        model,
+        env,
+        auth_file=auth_file,
+        timeout_seconds=timeout,
+    )
 
 
 def resolve_program(
@@ -517,11 +590,22 @@ def resolve_program(
         return ""
     version = codex_version(codex_path)
     if version is None or version < MIN_CODEX_VERSION:
+        _LOGGER.warning(
+            "Codex Daybreak unavailable: codex %s is %s; Daybreak needs >= %s",
+            codex_path, "unreadable" if version is None else ".".join(map(str, version)),
+            ".".join(map(str, MIN_CODEX_VERSION)),
+        )
         return ""
     key = cache_key(fingerprint, model, version)
     cached = _cached_entry(key, env_value)
     if cached is not None:
-        return str(cached.get("program", "") or "")
+        program = str(cached.get("program", "") or "")
+        if not program:
+            _LOGGER.warning(
+                "Codex Daybreak unavailable for model=%s (cached): %s",
+                model, cached.get("reason", ""),
+            )
+        return program
     if mode == "on":
         # Forced: try it and rely on the rejection fallback to remember a "no".
         return _DAYBREAK_PROGRAMS[0]
@@ -531,34 +615,28 @@ def resolve_program(
         )
     except (TypeError, ValueError):
         timeout = DEFAULT_PROBE_TIMEOUT_SECONDS
-    if chatgpt_bearer and chatgpt_account_id:
-        program, reason = probe_chatgpt_catalog(
-            chatgpt_bearer,
-            chatgpt_account_id,
-            model,
-            client_version=version,
-            base_url=str(
-                env_value(CHATGPT_BASE_URL_ENV, DEFAULT_CHATGPT_BASE_URL)
-                or DEFAULT_CHATGPT_BASE_URL
-            ),
-            timeout_seconds=timeout,
-        )
-    else:
-        program, reason = probe_catalog(
-            codex_path,
-            model,
-            env,
+    try:
+        program, reason = _probe(
+            codex_path, model, env, version, timeout, env_value,
             auth_file=auth_file,
-            timeout_seconds=timeout,
+            chatgpt_bearer=chatgpt_bearer,
+            chatgpt_account_id=chatgpt_account_id,
         )
+    except Exception as exc:  # a probe bug must not drop Daybreak
+        program, reason = None, f"probe failed: {type(exc).__name__}"
     if program is None:
-        # Undecided probes never enable Daybreak and are only remembered for
-        # this process so a transient outage does not stick for hours.
-        remember(key, program="", reason=reason, env_value=env_value, persist=False)
-        _LOGGER.info("Codex Daybreak left off: %s", reason)
-        return ""
+        # Undecided: the account was not shown to lack Daybreak, so the launch
+        # still asks for it; a refusal is retried without it (mark_unavailable).
+        # Remembered briefly for this process only, so an outage neither sticks
+        # nor makes every launch wait for the probe timeout.
+        program = _DAYBREAK_PROGRAMS[0]
+        remember(key, program=program, reason=f"undecided: {reason}", env_value=env_value,
+                 persist=False, ttl=UNDECIDED_RETRY_SECONDS)
+        _LOGGER.warning("Codex Daybreak probe undecided (%s); enabling it for model=%s anyway", reason, model)
+        return program
     remember(key, program=program, reason=reason, env_value=env_value)
-    _LOGGER.info(
+    _LOGGER.log(
+        logging.INFO if program else logging.WARNING,
         "Codex Daybreak %s for model=%s: %s",
         "enabled" if program else "unavailable",
         model,
@@ -579,7 +657,7 @@ def mark_unavailable(
     if not fingerprint or not model:
         return
     key = cache_key(fingerprint, model, codex_version(codex_path))
-    remember(key, program="", reason=reason, env_value=env_value)
+    remember(key, program="", reason=reason, env_value=env_value, ttl=_rejection_ttl(env_value))
 
 
 def reset_caches_for_tests() -> None:
