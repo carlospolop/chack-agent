@@ -106,6 +106,12 @@ _CHUNK_BYTES = 64 * 1024
 # Errors of writing to a client that has gone away.
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
+
+class _RelayServer(ThreadingHTTPServer):
+    # The default backlog of 5 refuses (macOS) or delays (Linux) a burst of
+    # parallel CLI calls before any handler thread starts.
+    request_queue_size = 128
+
 # Headers that describe one hop, or that the relay sets itself.
 _HOP_HEADERS = {
     "connection",
@@ -856,6 +862,15 @@ class GeminiGatewayRelay:
             def log_message(self, format: str, *args: Any) -> None:
                 _LOGGER.debug("relay %s", format % args)
 
+            def handle(self) -> None:
+                # Keep-alive: between calls the handler waits for the CLI's next
+                # request, and a CLI that exits then resets that idle connection.
+                try:
+                    super().handle()
+                except _CLIENT_GONE:
+                    self.close_connection = True
+                    _LOGGER.debug("Gemini CLI closed its relay connection")
+
             def _relay(self) -> None:
                 try:
                     relay._forward(self)
@@ -866,7 +881,7 @@ class GeminiGatewayRelay:
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _relay
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _RelayServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
         self._thread = threading.Thread(
             target=self._server.serve_forever,
