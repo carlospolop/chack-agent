@@ -1134,7 +1134,18 @@ class CodexExecutor:
         self, focus_instructions: str
     ) -> list[Any]:
         self._ensure_codex_home_and_config()
-        command = [self._codex_path, "app-server", "--stdio"]
+        self._resolve_daybreak()
+        try:
+            return self._compact_codex_thread_once(focus_instructions)
+        except Exception as exc:
+            if not self._disable_daybreak_after_rejection(str(exc)):
+                raise
+            return self._compact_codex_thread_once(focus_instructions)
+
+    def _compact_codex_thread_once(
+        self, focus_instructions: str
+    ) -> list[Any]:
+        command = [self._codex_path, "app-server", *self._daybreak_args(), "--stdio"]
         env = self._build_env()
         self._write_codex_explicit_mcp_env(env)
         exec_cwd = _resolve_codex_exec_cwd(self._runtime_env())
@@ -1511,11 +1522,12 @@ class CodexExecutor:
         return env
 
     def _resolve_daybreak(self) -> None:
-        """Enable Daybreak for this launch only if the account may select it.
+        """Enable Daybreak for this launch unless the account cannot select it.
 
         The account's model catalog is probed once per credential identity,
         model and Codex version (cached on disk by hash, never the secret).
-        Anything undecided leaves Daybreak off.
+        Undecided probes enable it; a refused launch is retried without it.
+        Every direct launch that ends up without Daybreak logs a warning.
         """
         self._daybreak_program = ""
         self._daybreak_fingerprint = ""
@@ -1528,7 +1540,12 @@ class CodexExecutor:
             return
         try:
             auth_mode, credential, account_id = self._direct_cache_credentials()
-        except Exception:
+        except Exception as exc:
+            _LOGGER.warning(
+                "Codex Daybreak off for model=%s: credentials unreadable (%s)",
+                self._model_name,
+                type(exc).__name__,
+            )
             return
         fingerprint = codex_daybreak.credential_fingerprint(
             auth_mode,
@@ -1551,7 +1568,8 @@ class CodexExecutor:
             )
         except Exception as exc:
             _LOGGER.warning(
-                "Codex Daybreak probe failed; continuing without it: %s",
+                "Codex Daybreak off for model=%s: resolution failed (%s)",
+                self._model_name,
                 type(exc).__name__,
             )
             program = ""

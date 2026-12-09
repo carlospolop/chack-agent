@@ -161,7 +161,7 @@ def test_probe_enables_daybreak_only_when_catalog_offers_it(tmp_path):
     assert program == "daybreak_blue", reason
 
     program, _ = codex_daybreak.probe_catalog(codex, "gpt-5.5", dict(os.environ))
-    assert program == ""
+    assert program is None  # an unlisted model says nothing about access
 
 
 def test_probe_rejects_accounts_that_cannot_select_programs(tmp_path):
@@ -247,24 +247,87 @@ def test_resolve_respects_off_switch_and_old_codex(monkeypatch):
     assert codex_daybreak.resolve_program(**kwargs) == ""
 
 
-def test_undecided_probe_leaves_daybreak_off_without_persisting(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "probe",
+    [
+        lambda *args, **kwargs: (None, "model/list failed"),
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("probe bug")),
+    ],
+)
+def test_undecided_probe_enables_daybreak_briefly_without_persisting(tmp_path, monkeypatch, probe):
+    calls = []
     monkeypatch.setattr(codex_daybreak, "codex_version", lambda _path: (0, 165, 0))
     monkeypatch.setattr(
         codex_daybreak,
         "probe_catalog",
-        lambda *args, **kwargs: (None, "model/list failed"),
+        lambda *args, **kwargs: calls.append(1) or probe(*args, **kwargs),
     )
+    clock = [1_000_000.0]
+    monkeypatch.setattr(codex_daybreak.time, "time", lambda: clock[0])
+    kwargs = dict(codex_path="codex", model="gpt-6-sol", fingerprint="f" * 64, env={}, env_value=_env_value)
 
-    program = codex_daybreak.resolve_program(
-        codex_path="codex",
-        model="gpt-6-sol",
-        fingerprint="f" * 64,
-        env={},
-        env_value=_env_value,
-    )
-
-    assert program == ""
+    assert codex_daybreak.resolve_program(**kwargs) == "daybreak_blue"
+    assert codex_daybreak.resolve_program(**kwargs) == "daybreak_blue"
+    assert calls == [1]  # not re-probed on every launch
     assert not (tmp_path / "daybreak_support.json").exists()
+
+    clock[0] += codex_daybreak.UNDECIDED_RETRY_SECONDS + 1
+    assert codex_daybreak.resolve_program(**kwargs) == "daybreak_blue"
+    assert calls == [1, 1]  # asked again after the short retry window
+
+
+def test_rejection_is_remembered_only_for_the_rejection_ttl(tmp_path, monkeypatch):
+    monkeypatch.setattr(codex_daybreak, "codex_version", lambda _path: (0, 165, 0))
+    monkeypatch.setattr(
+        codex_daybreak,
+        "probe_catalog",
+        lambda *args, **kwargs: ("daybreak_blue", "catalog offers it"),
+    )
+    monkeypatch.setenv(codex_daybreak.DAYBREAK_REJECTION_TTL_ENV, "600")
+    clock = [1_000_000.0]
+    monkeypatch.setattr(codex_daybreak.time, "time", lambda: clock[0])
+    kwargs = dict(codex_path="codex", model="gpt-6-sol", fingerprint="f" * 64, env={}, env_value=_env_value)
+
+    assert codex_daybreak.resolve_program(**kwargs) == "daybreak_blue"
+    codex_daybreak.mark_unavailable(
+        codex_path="codex", model="gpt-6-sol", fingerprint="f" * 64,
+        reason="refused", env_value=_env_value,
+    )
+    assert codex_daybreak.resolve_program(**kwargs) == ""
+
+    # Another process reads the rejection from disk with the same short TTL.
+    codex_daybreak.reset_caches_for_tests()
+    monkeypatch.setattr(codex_daybreak, "codex_version", lambda _path: (0, 165, 0))
+    clock[0] += 599
+    assert codex_daybreak.resolve_program(**kwargs) == ""
+    clock[0] += 2
+    assert codex_daybreak.resolve_program(**kwargs) == "daybreak_blue"
+
+
+def test_failed_version_read_is_retried_on_the_next_launch(tmp_path):
+    script = tmp_path / "codex"
+    marker = tmp_path / "ready"
+    script.write_text(
+        f"""#!{sys.executable}
+import os, sys
+if not os.path.exists({str(marker)!r}):
+    sys.exit(1)
+print("codex-cli 0.165.0")
+"""
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+
+    assert codex_daybreak.codex_version(str(script)) is None
+    marker.write_text("")
+    assert codex_daybreak.codex_version(str(script)) == (0, 165, 0)
+
+
+def test_launch_without_daybreak_is_logged_as_a_warning(monkeypatch, caplog):
+    monkeypatch.setattr(codex_daybreak, "codex_version", lambda _path: (0, 158, 0))
+    kwargs = dict(codex_path="codex", model="gpt-6-sol", fingerprint="f" * 64, env={}, env_value=_env_value)
+    with caplog.at_level("WARNING", logger=codex_daybreak._LOGGER.name):
+        assert codex_daybreak.resolve_program(**kwargs) == ""
+    assert any("Daybreak" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 
 
 def _executor() -> CodexExecutor:
@@ -463,7 +526,7 @@ def test_chatgpt_catalog_probe_reads_the_codex_models_endpoint(monkeypatch):
     assert seen["params"] == {"client_version": "0.165.0"}
     assert seen["headers"]["ChatGPT-Account-ID"] == "acct"
     assert probe("tok", "acct", "gpt-6.1-sol", client_version=(0, 165, 0))[0] == ""
-    assert probe("tok", "acct", "unlisted", client_version=(0, 165, 0))[0] == ""
+    assert probe("tok", "acct", "unlisted", client_version=(0, 165, 0))[0] is None
 
 
 @pytest.mark.parametrize("status", [401, 403, 500])
@@ -517,3 +580,36 @@ def test_executor_passes_chatgpt_identity_to_the_probe(monkeypatch):
     assert seen["chatgpt_bearer"] == "jwt-token"
     assert seen["chatgpt_account_id"] == "acct-1"
     assert executor._daybreak_program == ""
+
+
+def test_thread_compaction_runs_with_daybreak_and_falls_back_on_rejection(tmp_path, monkeypatch):
+    executor = _executor()
+    executor._thread_id = "11111111-2222-3333-4444-555555555555"
+    monkeypatch.setattr(executor, "_ensure_codex_home_and_config", lambda: None)
+    monkeypatch.setattr(executor, "_build_env", lambda: os.environ.copy())
+    monkeypatch.setattr(executor, "_write_codex_explicit_mcp_env", lambda _env: None)
+    monkeypatch.setattr(executor, "_pin_codex_workdir_untrusted", lambda _cwd: None)
+    monkeypatch.setattr(
+        codex_daybreak, "resolve_program", lambda **_kwargs: "daybreak_blue"
+    )
+    commands = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_popen(command, *args, **kwargs):
+        commands.append(list(command))
+        if "daybreak=true" in command:
+            raise RuntimeError("Codex app-server request failed: Daybreak is unavailable for model gpt-6-sol")
+        raise _Stop("reached the app-server without Daybreak")
+
+    monkeypatch.setattr(codex_backend_module.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(codex_daybreak, "mark_unavailable", lambda **_kwargs: None)
+
+    result = executor.compact_for_resume("focus")
+
+    assert commands[0][:2] == ["codex", "app-server"]
+    assert commands[0][commands[0].index("cli_daybreak") - 1] == "--enable"
+    assert commands[0][-1] == "--stdio"
+    assert len(commands) == 2 and "daybreak=true" not in commands[1]
+    assert "reached the app-server without Daybreak" in result.error
