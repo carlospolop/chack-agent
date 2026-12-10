@@ -128,7 +128,6 @@ models:
   grok-latest: [low, medium, high, xhigh]
   hy3: [none, low, high]
   hy4: [none, low, high]
-  hy4-preview: [none, low, high]
   inkling: [none, minimal, low, medium, high, max]
   inkling-2-mini: [none, minimal, low, medium, high, max]
   inkling-2-small: [minimal, low, medium, high, max]
