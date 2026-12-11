@@ -31,9 +31,6 @@
     "gemini-3.8-flash",
     "grok-4.7",
     "grok-4.6",
-    "kimi-k3",
-    "claude-mythos-5",
-    "claude-mythos-5.1",
-    "claude-mythos-5.2"
+    "kimi-k3"
   ]
 }
