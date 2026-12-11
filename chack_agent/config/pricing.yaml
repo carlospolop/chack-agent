@@ -29,7 +29,7 @@ models:
     output: 3
   amazon/ergo-1.0:tee:
     input: 0.765
-    cache_read: 0.0294525
+    cache_read: 0.0256275
     output: 2.385
   amazon/nova-2-lite-v1:
     input: 0.33
@@ -250,21 +250,21 @@ models:
     cache_read: 0.00686
     output: 0.6468
   deepseek/deepseek-v4-pro:
-    input: 0.5139
-    cache_read: 0.22
-    output: 1.5639
+    input: 0.48179
+    cache_read: 0.23
+    output: 1.5016
   deepseek/deepseek-v4-pro-0813:
-    input: 0.1294
-    cache_read: 0.13
-    output: 4.4
+    input: 0.55
+    cache_read: 0.3
+    output: 2
   deepseek/deepseek-v4.1-flash:
-    input: 0.12
-    cache_read: 0.0024
-    output: 0.48
+    input: 0.0498
+    cache_read: 0.000996
+    output: 0.1992
   deepseek/deepseek-v4.1-flash-1017:
-    input: 0.02
-    cache_read: 0.001
-    output: 0.2
+    input: 0.045
+    cache_read: 0.0025
+    output: 0.25
   deepseek/deepseek-v4.1-flash-1017:batch:
     input: 0.035
     cache_read: 0.0029
@@ -488,28 +488,28 @@ models:
     cache_read: 0.05
     output: 0.1
   google/gemma-4-26b-a4b-it:
-    input: 0.04455
-    cache_read: 0.0125
-    output: 0.16335
+    input: 0.032878
+    cache_read: 0.009225
+    output: 0.120553
   google/gemma-4-26b-a4b-it:free:
     input: 0
     cache_read: 0
     output: 0
   google/gemma-4-26b-a4b-it:tee:
-    input: 0.0498
-    cache_read: 0.013446
+    input: 0.0433
+    cache_read: 0.011691
     output: 0.159
   google/gemma-4-31b-it:
-    input: 0.1
-    cache_read: 0.1
-    output: 0.34
+    input: 0.2
+    cache_read: 0.2
+    output: 0.4
   google/gemma-4-31b-it:free:
     input: 0
     cache_read: 0
     output: 0
   google/gemma-4-31b-it:tee:
-    input: 0.1104
-    cache_read: 0.065136
+    input: 0.096
+    cache_read: 0.05664
     output: 0.296
   google/lyria-3-clip-preview:
     input: 0
@@ -817,9 +817,9 @@ models:
     cache_read: 0
     output: 0
   nvidia/nemotron-3.5-lightning:
-    input: 0.025
-    cache_read: 0.005
-    output: 0.1
+    input: 0.05
+    cache_read: 0.01
+    output: 0.16
   nvidia/nemotron-3.5-lightning:free:
     input: 0
     cache_read: 0
@@ -969,10 +969,12 @@ models:
   openai/gpt-5.6-luna-pro:batch:
     input: 0.1
     cache_read: 0.01
+    cache_write: 0.125
     output: 0.6
   openai/gpt-5.6-luna:batch:
     input: 0.1
     cache_read: 0.01
+    cache_write: 0.125
     output: 0.6
   openai/gpt-5.6-sol:
     input: 5
@@ -1007,10 +1009,12 @@ models:
   openai/gpt-5.6-terra-pro:batch:
     input: 1
     cache_read: 0.1
+    cache_write: 1.25
     output: 6
   openai/gpt-5.6-terra:batch:
     input: 1
     cache_read: 0.1
+    cache_write: 1.25
     output: 6
   openai/gpt-6-astra:
     input: 10
@@ -1220,10 +1224,6 @@ models:
     input: 0.07
     cache_read: 0.03
     output: 0.5
-  particle-ai/particle-1:free:
-    input: 0
-    cache_read: 0
-    output: 0
   perceptron/perceptron-mk1:
     input: 0.15
     cache_read: 0.15
@@ -1315,8 +1315,8 @@ models:
     cache_read: 0.07
     output: 0.8
   qwen/qwen3-next-80b-a3b-instruct:
-    input: 0.1
-    cache_read: 0.07
+    input: 0.09
+    cache_read: 0.09
     output: 1.1
   qwen/qwen3-vl-235b-a22b-instruct:
     input: 0.21
@@ -1341,15 +1341,15 @@ models:
   qwen/qwen3.5-27b:tee:
     input: 0.18
     cache_read: 0.018
-    output: 1.725
+    output: 1.5
   qwen/qwen3.5-35b-a3b:
     input: 0.14
     cache_read: 0.05
     output: 1
   qwen/qwen3.5-397b-a17b:
-    input: 0.5
-    cache_read: 0.3
-    output: 3.6
+    input: 0.45
+    cache_read: 0.22
+    output: 3
   qwen/qwen3.5-9b:
     input: 0.085
     cache_read: 0.0765
@@ -1423,7 +1423,7 @@ models:
   qwen/qwen3.8-27b:tee:
     input: 0.034
     cache_read: 0.01632
-    output: 1.44
+    output: 1.25
   qwen/qwen3.8-flash:
     input: 0.113
     cache_read: 0.014
@@ -1543,9 +1543,9 @@ models:
     cache_read: 0.033
     output: 0.528
   tencent/hy4:
-    input: 0.834
-    cache_read: 0.042
-    output: 2.501
+    input: 0.417
+    cache_read: 0.021
+    output: 1.2505
   tencent/hy4-flash:
     input: 0.07
     cache_read: 0.003
@@ -1771,17 +1771,17 @@ models:
     cache_write: 2.5
     output: 10
   ~deepseek/deepseek-flash-latest:
-    input: 0.02
-    cache_read: 0.001
-    output: 0.2
+    input: 0.026
+    cache_read: 0.0013
+    output: 0.26
   ~deepseek/deepseek-flash-latest:tee:
     input: 0.3
     cache_read: 0.006
     output: 1.2
   ~deepseek/deepseek-pro-latest:
-    input: 0.1294
-    cache_read: 0.13
-    output: 4.4
+    input: 0.1386
+    cache_read: 0.00441
+    output: 0.4158
   ~deepseek/deepseek-v4-flash-latest:
     input: 0.0458
     cache_read: 0.035
@@ -1812,13 +1812,13 @@ models:
     cache_write: 0.375
     output: 20
   ~moonshotai/kimi-latest:
-    input: 0.1453
-    cache_read: 0.14
-    output: 12.2894
+    input: 0.192
+    cache_read: 0.182
+    output: 15.9
   ~moonshotai/kimi-pro-latest:
-    input: 0.2403
-    cache_read: 0.2
-    output: 8.1523
+    input: 0.253
+    cache_read: 0.18
+    output: 8.1
   ~openai/gpt-astra-latest:
     input: 8
     cache_read: 0.4
