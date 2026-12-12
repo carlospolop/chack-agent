@@ -14,6 +14,7 @@ from chack_tools.chatgpt_research_agents import (
     CHATGPT_DEEP_OUTPUT_TIMEOUT_SECONDS,
     CHATGPT_PRO_OUTPUT_TIMEOUT_SECONDS,
     CHATGPT_XHIGH_OUTPUT_TIMEOUT_SECONDS,
+    _COMPOSER_SELECTORS,
     _XHIGH_COMPAT_PROMPT_PREFIX,
     ChatGPTWebResearchAgentTool,
     ChatGPTWebResearchError,
@@ -319,7 +320,7 @@ def test_reasoning_mode_selector_retries_transient_hydration_failures(monkeypatc
             self.reloads += 1
 
         def wait_for_selector(self, selector, **kwargs):
-            assert "#prompt-textarea" in selector
+            assert set(selector.split(", ")) == set(_COMPOSER_SELECTORS)
             assert kwargs == {"state": "visible", "timeout": 30000}
 
     page = Page()
@@ -331,6 +332,39 @@ def test_reasoning_mode_selector_retries_transient_hydration_failures(monkeypatc
     assert selected["selector_attempts"] == 3
     assert page.reloads == 2
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("active_selector", (
+    "#prompt-textarea",
+    "div.ProseMirror[contenteditable='true']",
+    "[contenteditable='true'][data-virtualkeyboard='true']",
+    "textarea[placeholder]",
+))
+def test_composer_hydration_wait_accepts_every_supported_editor(active_selector):
+    class Locator:
+        first = None
+
+        def __init__(self, selector):
+            self.selector = selector
+            self.first = self
+
+        def count(self):
+            return int(self.selector == active_selector)
+
+        def is_visible(self):
+            return True
+
+    class Page:
+        def wait_for_selector(self, selector, **kwargs):
+            assert active_selector in selector.split(", ")
+            assert kwargs == {"state": "visible", "timeout": 30000}
+
+        def locator(self, selector):
+            return Locator(selector)
+
+    page = Page()
+    ChatGPTWebResearchAgentTool._wait_for_composer(page)
+    assert ChatGPTWebResearchAgentTool._composer(page).selector == active_selector
 
 
 def test_chatgpt_research_tool_accepts_and_runs_five_prompts_in_parallel(monkeypatch):
