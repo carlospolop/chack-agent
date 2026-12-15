@@ -529,7 +529,9 @@ def test_tool_server_is_configured_and_its_startup_failure_is_an_error(fake_open
     failed = executor.invoke({"input": "hi"})
 
     server = fake_opencode.calls[0]["config"]["mcp"]["chack_tools"]
-    assert server["command"][1:] == ["-m", "chack_agent.backends.chack_tools_mcp_server"]
+    from chack_agent.backends.mcp_server_launch import mcp_server_args
+
+    assert server["command"][1:] == mcp_server_args()
     assert ok["output"] == "ok"
     assert failed["output"].startswith("ERROR: Required opencode MCP server failed to start")
 

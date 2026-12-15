@@ -81,6 +81,7 @@ from .tool_payloads import (
     serialize_tools_payload,
     write_payload_to_file,
 )
+from .mcp_server_launch import mcp_server_args
 
 _LOGGER = logging.getLogger("chack.opencode_cli_backend")
 
@@ -621,7 +622,7 @@ class OpencodeCliExecutor:
         if self._allowed_tool_names():
             mcp[OPENCODE_MCP_SERVER] = {
                 "type": "local",
-                "command": [sys.executable, "-m", "chack_agent.backends.chack_tools_mcp_server"],
+                "command": [sys.executable, *mcp_server_args()],
                 "environment": self._mcp_environment(),
                 "enabled": True,
                 "timeout": int(os.environ.get("CHACK_OPENCODE_MCP_STARTUP_TIMEOUT_MS", "") or "60000"),

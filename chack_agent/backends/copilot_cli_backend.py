@@ -40,6 +40,7 @@ from .tool_payloads import (
     augment_subprocess_pythonpath,
     serialize_tools_payload,
 )
+from .mcp_server_launch import mcp_server_args
 
 
 _LOGGER = logging.getLogger("chack.copilot_cli_backend")
@@ -820,7 +821,7 @@ class CopilotCliExecutor:
             "mcpServers": {
                 "chack_tools": {
                     "command": sys.executable,
-                    "args": ["-m", "chack_agent.backends.chack_tools_mcp_server"],
+                    "args": mcp_server_args(),
                     "env": self._copilot_mcp_env_map(),
                 }
             }
