@@ -120,6 +120,11 @@ class ExecTool:
                 cwd=resolved_cwd,
                 start_new_session=True,
             )
+            # In an API run the command is a child of the process hosting every
+            # agent; out of memory, the kernel must kill the command, not that host.
+            from chack_agent.backends.cli_process import prefer_oom_kill  # chack_agent imports this module
+
+            prefer_oom_kill(process.pid)
             register_process_group(active_task_session_id(), process.pid)
             try:
                 process.wait(timeout=timeout)
