@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 
@@ -146,3 +147,23 @@ def test_exec_output_within_the_limit_is_returned_whole_without_a_file(monkeypat
 
     assert output == "\n".join(str(n) for n in range(1, 51))
     assert not list(tmp_path.glob("exec-output-*.txt"))
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/oom_score_adj"), reason="needs Linux /proc")
+def test_exec_commands_are_killed_before_the_host_when_memory_runs_out():
+    with open("/proc/self/oom_score_adj") as handle:
+        host_score = handle.read().strip()
+    # The command waits briefly for its score, then reports it and that of a process it starts.
+    command = (
+        "python3 -c \"import time\n"
+        "score = lambda: open('/proc/self/oom_score_adj').read().strip()\n"
+        "deadline = time.monotonic() + 5\n"
+        "while score() == '" + host_score + "' and time.monotonic() < deadline: time.sleep(0.01)\n"
+        "print(score())\"; cat /proc/self/oom_score_adj"
+    )
+
+    output = ExecTool(ToolsConfig(exec_enabled=True)).run(command)
+
+    assert output.split() == ["500", "500"]
+    with open("/proc/self/oom_score_adj") as handle:
+        assert handle.read().strip() == host_score
