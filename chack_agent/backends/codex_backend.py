@@ -72,6 +72,7 @@ from .prompt_cache import (
     prompt_cache_key,
     split_prompt_cache_breakpoint,
 )
+from .mcp_server_launch import mcp_server_args
 
 
 _LOGGER = logging.getLogger("chack.codex_backend")
@@ -3144,7 +3145,7 @@ class CodexExecutor:
         env_vars_toml = "[" + ", ".join(_toml_string(v) for v in env_vars) + "]"
         args_toml = "[" + ", ".join(
             _toml_string(v)
-            for v in ["-m", "chack_agent.backends.chack_tools_mcp_server"]
+            for v in mcp_server_args()
         ) + "]"
 
         config_lines = [

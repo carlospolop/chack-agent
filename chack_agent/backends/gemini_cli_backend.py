@@ -58,6 +58,7 @@ from .tool_payloads import (
     CHACK_TOOLS_OVERRIDE_B64_PATH_ENV,
     write_payload_to_file,
 )
+from .mcp_server_launch import mcp_server_args
 
 
 _LOGGER = logging.getLogger("chack.gemini_cli_backend")
@@ -1042,7 +1043,7 @@ class GeminiCliExecutor:
             "mcpServers": {
                 "chack_tools": {
                     "command": sys.executable,
-                    "args": ["-m", "chack_agent.backends.chack_tools_mcp_server"],
+                    "args": mcp_server_args(),
                     "env": self._gemini_mcp_env_map(),
                     "trust": True,
                     "timeout": int(

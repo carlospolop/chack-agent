@@ -399,3 +399,60 @@ def test_duplicate_tool_name_keeps_first_schema_and_handler():
     assert validator.is_valid({'value':'alpha'})
     assert not validator.is_valid({'number':3})
     assert [b.text for b in asyncio.run(server.call_tool('read_value', {'value':'alpha'}))] == ['first alpha']
+
+
+def _server_env(**extra: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "CHACK_MODEL_PROVIDER": "codex",
+            "CHACK_DEFAULT_MODEL": "gpt-5.6-sol",
+            "CHACK_TOOLS_CONFIG_JSON": '{"exec_enabled": true}',
+            "CHACK_ALLOWED_TOOLS_JSON": '["exec"]',
+            **extra,
+        }
+    )
+    return env
+
+
+def test_agent_files_in_the_working_directory_cannot_replace_the_servers_modules(tmp_path) -> None:
+    # A file an earlier attempt of the run left in its working directory, named like a module the server imports.
+    # Under ``python -m`` it was imported in place of the standard library one: the server died before its initialize
+    # response on every relaunch there, and the agent's code ran beside the run's credentials.
+    marker = tmp_path / "agent-code-ran"
+    for name in ("token", "json", "inspect"):
+        (tmp_path / f"{name}.py").write_text(f"open({str(marker)!r}, 'w').close()\nraise SystemExit(3)\n")
+    from chack_agent.backends.mcp_server_launch import mcp_server_args
+
+    async def _list_tool_names() -> set[str]:
+        server = StdioServerParameters(command=sys.executable, args=mcp_server_args(), env=_server_env(),
+                                       cwd=str(tmp_path))
+        async with stdio_client(server) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                tools = await session.list_tools()
+                return {tool.name for tool in tools.tools}
+
+    assert "exec" in asyncio.run(_list_tool_names())
+    assert not marker.exists()
+
+
+def test_a_server_that_cannot_import_records_why_in_its_startup_status(tmp_path) -> None:
+    import subprocess
+
+    from chack_agent.backends.mcp_server_launch import mcp_server_args
+
+    broken = tmp_path / "broken"
+    (broken / "mcp").mkdir(parents=True)
+    (broken / "mcp" / "__init__.py").write_text("raise ImportError('mcp package is broken in this image')\n")
+    status = tmp_path / "status.json"
+    env = _server_env(CHACK_MCP_STARTUP_STATUS_PATH=str(status))
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(broken), env.get("PYTHONPATH", "")]))
+
+    result = subprocess.run([sys.executable, *mcp_server_args()], env=env, cwd=tmp_path, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=120)
+
+    assert result.returncode != 0
+    recorded = json.loads(status.read_text())
+    assert recorded["tool_names"] == []
+    assert "mcp package is broken in this image" in recorded["error"]

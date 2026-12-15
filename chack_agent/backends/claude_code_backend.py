@@ -76,6 +76,7 @@ from .prompt_cache import (
     provider_rejects_prompt_cache,
     split_prompt_cache_breakpoint,
 )
+from .mcp_server_launch import mcp_server_args
 
 
 _LOGGER = logging.getLogger("chack.claude_code_backend")
@@ -2279,7 +2280,7 @@ PYEOF
             "mcpServers": {
                 "chack_tools": {
                     "command": sys.executable,
-                    "args": ["-m", "chack_agent.backends.chack_tools_mcp_server"],
+                    "args": mcp_server_args(),
                     "env": mcp_env,
                     "alwaysLoad": True,
                 }

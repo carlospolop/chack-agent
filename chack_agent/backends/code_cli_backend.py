@@ -43,6 +43,7 @@ from .tool_payloads import (
     serialize_tools_payload,
 )
 from .web_search_fallback import fallback_web_mcp_url, keyless_web_search_enabled, web_search_enabled
+from .mcp_server_launch import mcp_server_args
 
 _LOG = logging.getLogger("chack.code_cli_backend")
 
@@ -397,7 +398,7 @@ class CodeCliExecutor:
         mcp = {
             "chack_tools": {
                 "command": sys.executable,
-                "args": ["-m", "chack_agent.backends.chack_tools_mcp_server"],
+                "args": mcp_server_args(),
                 "cwd": env.get("CHACK_EXEC_CWD") or os.getcwd(),
                 "env": self._mcp_env(env),
             }
