@@ -44,6 +44,22 @@ def _command_env() -> dict[str, str]:
     return env
 
 
+def _oom_kill_first(command: str) -> str:
+    """``command`` run by a shell that first raises its own OOM score.
+
+    In an API run a command is a child of the process hosting every agent; out
+    of memory, the kernel must kill the command, not that host. The shell sets
+    the score before it starts anything, so every process the command starts
+    inherits it; setting it from here after spawning would race the shell's
+    first fork. Where ``/proc`` is absent the line fails silently.
+    """
+    if os.name != "posix":
+        return command
+    from chack_agent.backends.cli_process import CLI_OOM_SCORE_ADJ  # chack_agent imports this module
+
+    return f"{{ echo {CLI_OOM_SCORE_ADJ} >/proc/self/oom_score_adj; }} 2>/dev/null\n{command}"
+
+
 def _spill(output: str, max_chars: int) -> str:
     """Output within max_chars, or its head and tail with the complete text saved to a file.
 
@@ -109,7 +125,7 @@ class ExecTool:
         # path) would swallow every later tool call.
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             process = subprocess.Popen(
-                command,
+                _oom_kill_first(command),
                 shell=True,
                 stdin=subprocess.DEVNULL,
                 stdout=stdout_file,
@@ -120,11 +136,6 @@ class ExecTool:
                 cwd=resolved_cwd,
                 start_new_session=True,
             )
-            # In an API run the command is a child of the process hosting every
-            # agent; out of memory, the kernel must kill the command, not that host.
-            from chack_agent.backends.cli_process import prefer_oom_kill  # chack_agent imports this module
-
-            prefer_oom_kill(process.pid)
             register_process_group(active_task_session_id(), process.pid)
             try:
                 process.wait(timeout=timeout)
@@ -132,7 +143,7 @@ class ExecTool:
                 terminate_process_group(process.pid, grace_seconds=0.2)
                 process.wait()
                 raise subprocess.TimeoutExpired(
-                    process.args,
+                    command,
                     timeout,
                     output=_read_back(stdout_file),
                     stderr=_read_back(stderr_file),
