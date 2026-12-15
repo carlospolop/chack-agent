@@ -232,7 +232,7 @@ logging:
 
 Keep the API key out of the file: `export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer <key>"`.
 
-If the host application already installed a tracer provider, Chack uses it and exports nothing itself. CLI backends and their tool processes receive the exporter settings and a `TRACEPARENT`, so their spans join the same trace. Set `CHACK_OTEL_LLM_SPANS=1` and install the `otel_llm` extra to also record one `LLM` span per model request on the in-process backends. Recorded values are capped by `CHACK_TELEMETRY_MAX_VALUE_CHARS` (default 16000) and tool results by `CHACK_TELEMETRY_TOOL_RESULT_MAX_BYTES` (default 8192).
+Export is best effort: a batch the collector refuses, times out on or never receives is logged as a `WARNING` (spans lost, no work affected), never an `ERROR`. If the host application already installed a tracer provider, Chack uses it and exports nothing itself. CLI backends and their tool processes receive the exporter settings and a `TRACEPARENT`, so their spans join the same trace. Set `CHACK_OTEL_LLM_SPANS=1` and install the `otel_llm` extra to also record one `LLM` span per model request on the in-process backends. Recorded values are capped by `CHACK_TELEMETRY_MAX_VALUE_CHARS` (default 16000) and tool results by `CHACK_TELEMETRY_TOOL_RESULT_MAX_BYTES` (default 8192).
 
 ## GitHub Action
 

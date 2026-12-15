@@ -365,3 +365,50 @@ def test_nothing_is_exported_or_printed_without_an_endpoint(tmp_path):
     )
 
     assert done.stdout == ""
+
+
+class _RateLimitingCollector(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):  # noqa: N802 - http.server API
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(429)
+        self.end_headers()
+
+    def log_message(self, *args):
+        return
+
+
+def test_a_batch_the_collector_refuses_is_a_warning_not_an_error(tmp_path):
+    server = http.server.HTTPServer(("127.0.0.1", 0), _RateLimitingCollector)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    script = tmp_path / "run.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import logging, sys
+            sys.path.insert(0, {ROOT!r})
+            logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+            from opentelemetry import trace
+            from chack_tools.telemetry import configure_telemetry, run_with_tool_logging
+            assert configure_telemetry(endpoint="http://127.0.0.1:{server.server_port}")
+            run_with_tool_logging("search_web", {{"q": "x"}}, lambda: "ok")
+            trace.get_tracer_provider().force_flush()
+            """
+        )
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("OTEL_") and key not in {"TRACEPARENT", "TRACESTATE"}
+    }
+    env["OTEL_EXPORTER_OTLP_TIMEOUT"] = "1"
+    try:
+        done = subprocess.run(
+            [sys.executable, str(script)], env=env, check=True, timeout=60, capture_output=True, text=True
+        )
+    finally:
+        server.shutdown()
+
+    failures = [line for line in done.stderr.splitlines() if "Failed to export" in line]
+    assert failures, done.stderr
+    assert all(line.startswith("WARNING ") for line in failures), failures
+    assert not [line for line in done.stderr.splitlines() if line.startswith(("ERROR", "CRITICAL"))]
