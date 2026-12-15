@@ -556,6 +556,35 @@ def _preview_text(value: Any, *, max_chars: int = 2000) -> str:
     return text[:head_chars] + marker + text[-tail_chars:]
 
 
+# Node prints these runtime notices on stderr before Codex does anything; they
+# never explain why a run failed, so they are left out of the failure cause.
+_NODE_NOTICE = re.compile(r"^\(node:\d+\) (\[[^\]]*\] )?\w*Warning\b|^\(Use `node --trace-")
+
+
+def _plain_output_line(line: str) -> bool:
+    """True for a line of Codex output that is neither a JSON event nor a Node notice: what the CLI printed on
+    stderr (``ERROR codex_core::...``, ``Error: thread/start failed ...``)."""
+    text = line.strip()
+    return bool(text) and not text.startswith("{") and not _NODE_NOTICE.match(text)
+
+
+def _failure_cause(error_messages: list[str], plain_lines: list[str], *, max_chars: int = 600) -> str:
+    """One line naming why a Codex run failed: the provider's error events first, then the CLI's own stderr lines,
+    each once. Empty when Codex printed neither."""
+    seen: list[str] = []
+    for message in [*error_messages, *plain_lines]:
+        text = " ".join(str(message or "").split())
+        if text and text not in seen:
+            seen.append(text)
+    return _preview_text(" | ".join(seen), max_chars=max_chars)
+
+
+def _single_line(text: str) -> str:
+    """Log text on one line: CloudWatch splits a message at each newline into separate events, so an alert on the
+    ``ERROR`` line would otherwise see only its first line."""
+    return str(text or "").replace("\r", "").replace("\n", "\\n")
+
+
 class _BackgroundLineReader:
     """Read a subprocess text pipe without blocking the caller.
 
@@ -2155,6 +2184,7 @@ class CodexExecutor:
         usage_payload: dict[str, Any] | None = None
         combined_output_lines: list[str] = []
         error_messages: list[str] = []
+        plain_output_lines: list[str] = []
         started_at = time.monotonic()
         started_wall = time.time()
         last_progress_at = started_at
@@ -2320,6 +2350,10 @@ class CodexExecutor:
                 combined_output_lines.append(_preview_text(raw_line, max_chars=4096))
                 if len(combined_output_lines) > 32:
                     del combined_output_lines[:-32]
+                if _plain_output_line(raw_line):
+                    plain_output_lines.append(_preview_text(raw_line, max_chars=1000))
+                    if len(plain_output_lines) > 8:
+                        del plain_output_lines[:-8]
             event = self._parse_event_line(raw_line)
             if not event:
                 continue
@@ -2343,6 +2377,13 @@ class CodexExecutor:
             if event_type == "error":
                 message = str(event.get("message", "") or "").strip()
                 if message:
+                    error_messages.append(message)
+                continue
+
+            if event_type == "turn.failed":
+                failure = event.get("error")
+                message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
+                if message and message not in error_messages:
                     error_messages.append(message)
                 continue
 
@@ -2471,12 +2512,14 @@ class CodexExecutor:
                     )
                 except (FileNotFoundError, OSError, ValueError, TypeError):
                     pass
+            cause = _failure_cause(error_messages, plain_output_lines)
             self._log_codex_failure(
                 "codex_exec_failed",
                 command=command,
                 cwd=exec_cwd,
                 details=details,
                 return_code=return_code,
+                cause=cause,
             )
             if self._disable_daybreak_after_rejection(details):
                 return self._run_codex_once(
@@ -2484,7 +2527,7 @@ class CodexExecutor:
                     allow_api_key_fallback=allow_api_key_fallback,
                 )
             result = (
-                f"ERROR: Codex exec failed (exit={return_code}).\n{details}",
+                f"ERROR: Codex exec failed (exit={return_code}){': ' + cause if cause else '.'}\n{details}",
                 steps,
                 _RawResult(raw_responses=[]),
             )
@@ -2532,6 +2575,7 @@ class CodexExecutor:
                 cwd=exec_cwd,
                 details=details,
                 return_code=return_code,
+                cause=_failure_cause(error_messages, plain_output_lines),
             )
             if self._disable_daybreak_after_rejection(details):
                 return self._run_codex_once(
@@ -2617,23 +2661,27 @@ class CodexExecutor:
         cwd: str,
         details: str,
         return_code: int | None = None,
+        cause: str = "",
     ) -> None:
         preview = _preview_text(details)
         command_executable = os.path.basename(str(command[0])) if command else ""
         command_argument_count = max(0, len(command) - 1)
+        # The cause leads and the record stays on one line, so the alerting
+        # ERROR event carries why the run failed, not the last streamed event.
         _LOGGER.error(
-            "Codex CLI failure: type=%s provider=%s model=%s return_code=%s "
+            "Codex CLI failure: type=%s provider=%s model=%s return_code=%s cause=%s "
             "thread_id=%s cwd=%s command_executable=%s command_argument_count=%d "
             "details=%s ts=%s",
             failure_type,
             self._model_provider,
             self._model_name,
             return_code,
+            _single_line(cause) or "-",
             self._thread_id or "",
             cwd,
             command_executable,
             command_argument_count,
-            preview,
+            _single_line(preview),
             _log_timestamp(),
         )
         try:
@@ -2648,6 +2696,7 @@ class CodexExecutor:
                     "cwd": str(cwd or ""),
                     "command_executable": command_executable,
                     "command_argument_count": command_argument_count,
+                    "cause": cause,
                     "details_preview": preview,
                 },
                 task_session_id=current_session_id() or "",
