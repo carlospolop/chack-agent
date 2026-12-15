@@ -13,6 +13,9 @@ Export is configured with the standard OpenTelemetry environment variables:
 * ``OTEL_SERVICE_NAME`` and ``OTEL_RESOURCE_ATTRIBUTES``
   (``openinference.project.name=<project>`` picks the Phoenix project).
 
+Export failures (the collector rate-limits, times out or is unreachable) are
+logged as warnings: a lost batch costs spans, never work.
+
 When the host application already installed its own tracer provider, chack's
 spans go there and chack installs nothing. Child processes (CLI backends and
 their chack MCP tool server) receive the same variables plus ``TRACEPARENT``,
@@ -22,6 +25,7 @@ so their spans join the run's trace.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from dataclasses import dataclass, field
@@ -73,6 +77,34 @@ OTEL_CHILD_ENV_NAMES = (
 _LOCK = threading.Lock()
 _PROVIDER: Any = None
 _SETUP_DONE = False
+
+# Loggers of the OTLP/HTTP exporter and the batch processor that report a
+# batch they could not deliver (collector rate limit, timeout, shutdown).
+_EXPORT_LOGGERS = (
+    "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+    "opentelemetry.exporter.otlp.common.http",
+    "opentelemetry.sdk._shared_internal",
+    "opentelemetry.sdk.trace.export",
+)
+
+
+class _ExportFailureAsWarning(logging.Filter):
+    """Traces are best-effort diagnostics: a batch the collector did not take
+    loses spans, never work, so its ERROR is logged as a WARNING and does not
+    page anyone. Records stay visible; nothing is dropped."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno > logging.WARNING:
+            record.levelno = logging.WARNING
+            record.levelname = logging.getLevelName(logging.WARNING)
+        return True
+
+
+def _report_export_failures_as_warnings() -> None:
+    for name in _EXPORT_LOGGERS:
+        logger = logging.getLogger(name)
+        if not any(isinstance(item, _ExportFailureAsWarning) for item in logger.filters):
+            logger.addFilter(_ExportFailureAsWarning())
 
 
 def _truthy(value: Any) -> bool:
@@ -164,6 +196,7 @@ def ensure_tracer_provider() -> bool:
                 Resource({_PROJECT_ATTRIBUTE: resource.attributes.get("service.name", _DEFAULT_SERVICE_NAME)})
             )
         provider = TracerProvider(resource=resource)
+        _report_export_failures_as_warnings()
         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
         trace.set_tracer_provider(provider)
         _PROVIDER = provider
