@@ -70,7 +70,7 @@ GEMINI_CANCELLED_OUTPUT = "ERROR: Gemini execution cancelled."
 # Chack starts it without that relaunch, under this limit instead (MB; 0 keeps
 # the CLI's own sizing). A NODE_OPTIONS heap limit the caller set wins.
 GEMINI_CLI_HEAP_ENV = "CHACK_GEMINI_CLI_HEAP_MB"
-DEFAULT_GEMINI_CLI_HEAP_MB = 1536
+DEFAULT_GEMINI_CLI_HEAP_MB = 2048
 # Gemini CLI ends a run that reaches maxSessionTurns with this error instead
 # of an answer. It counts turns per process, so the resumed run asking for the
 # answer gets its own short budget.
