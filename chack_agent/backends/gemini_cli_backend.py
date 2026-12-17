@@ -65,6 +65,13 @@ _LOGGER = logging.getLogger("chack.gemini_cli_backend")
 
 GEMINI_EXEC_TIMEOUT_ENV = "CHACK_GEMINI_EXEC_TIMEOUT_SECONDS"
 GEMINI_CANCELLED_OUTPUT = "ERROR: Gemini execution cancelled."
+# Gemini CLI relaunches itself under a V8 heap limit of half the machine's
+# memory, so V8 lets a long run's heap grow by gigabytes before it collects:
+# a few concurrent runs then hold a whole container and starve later launches.
+# Chack starts it without that relaunch, under this limit instead (MB; 0 keeps
+# the CLI's own sizing). A NODE_OPTIONS heap limit the caller set wins.
+GEMINI_CLI_HEAP_ENV = "CHACK_GEMINI_CLI_HEAP_MB"
+DEFAULT_GEMINI_CLI_HEAP_MB = 2048
 # Gemini CLI ends a run that reaches maxSessionTurns with this error instead
 # of an answer. It counts turns per process, so the resumed run asking for the
 # answer gets its own short budget.
@@ -173,6 +180,23 @@ class _RawResult:
     raw_responses: list[Any]
     time_to_first_token_seconds: float | None = None
     time_to_first_token_source: str = "unavailable"
+
+
+def bound_node_heap(env: dict[str, str]) -> None:
+    """Run Gemini CLI as one process under ``GEMINI_CLI_HEAP_ENV`` MB of V8 heap."""
+
+    raw = str(env.get(GEMINI_CLI_HEAP_ENV) or "").strip()
+    try:
+        heap_mb = int(raw) if raw else DEFAULT_GEMINI_CLI_HEAP_MB
+    except ValueError:
+        _LOGGER.warning("Ignoring %s=%r: not a whole number of MB", GEMINI_CLI_HEAP_ENV, raw)
+        heap_mb = DEFAULT_GEMINI_CLI_HEAP_MB
+    if heap_mb <= 0:
+        return
+    env["GEMINI_CLI_NO_RELAUNCH"] = "true"
+    options = str(env.get("NODE_OPTIONS") or "").strip()
+    if "--max-old-space-size" not in options:
+        env["NODE_OPTIONS"] = f"{options} --max-old-space-size={heap_mb}".strip()
 
 
 class GeminiCliExecutor:
@@ -917,6 +941,7 @@ class GeminiCliExecutor:
             env["GOOGLE_GEMINI_BASE_URL"] = self._gemini_base_url
             env.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
         env.update(self._gateway_env)
+        bound_node_heap(env)
         if self._gemini_headers:
             env["GEMINI_CLI_CUSTOM_HEADERS"] = ", ".join(
                 f"{name}: {value}" for name, value in self._gemini_headers.items()
