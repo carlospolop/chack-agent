@@ -250,13 +250,13 @@ models:
     cache_read: 0.00686
     output: 0.6468
   deepseek/deepseek-v4-pro:
-    input: 0.5308
-    cache_read: 0.22
-    output: 1.5604
+    input: 0.888188
+    cache_read: 0.2
+    output: 1.5082
   deepseek/deepseek-v4-pro-0813:
-    input: 0.54912
-    cache_read: 0.017472
-    output: 1.64736
+    input: 0.55
+    cache_read: 0.3
+    output: 2
   deepseek/deepseek-v4.1-flash:
     input: 0.05
     cache_read: 0.018
@@ -275,12 +275,12 @@ models:
     output: 1.2
   deepseek/deepseek-v4.1-flash-1214:
     input: 0.034
-    cache_read: 0.007
-    output: 0.4
+    cache_read: 0.009
+    output: 0.46
   deepseek/deepseek-v4.1-flash-1214:batch:
     input: 0.05
-    cache_read: 0.002
-    output: 0.2
+    cache_read: 0
+    output: 0.15
   deepseek/deepseek-v4.1-flash:batch:
     input: 0.05
     cache_read: 0.004
@@ -568,9 +568,9 @@ models:
     cache_read: 0.03
     output: 0.15
   juice/juice-1:
-    input: 4
-    cache_read: 4
-    output: 22
+    input: 3.2
+    cache_read: 3.2
+    output: 17.6
   kt/midm-k-3.0-pro:
     input: 0.2
     cache_read: 0.04
@@ -619,10 +619,10 @@ models:
     input: 0.1
     cache_read: 0.004
     output: 0.5
-  meta/muse-ember-1.1:free:
-    input: 0
-    cache_read: 0
-    output: 0
+  meta/muse-ember-1.1:
+    input: 0.07
+    cache_read: 0.002
+    output: 0.35
   meta/muse-glimmer-30b:
     input: 0.13
     cache_read: 0.02
@@ -820,9 +820,9 @@ models:
     cache_read: 0.075
     output: 0.4
   nvidia/nemotron-3-ultra-550b-a55b:
-    input: 0.5
-    cache_read: 0.1
-    output: 2.2
+    input: 0.3
+    cache_read: 0.06
+    output: 1.2
   nvidia/nemotron-3-ultra-550b-a55b:free:
     input: 0
     cache_read: 0
@@ -1316,13 +1316,13 @@ models:
     cache_read: 0.07
     output: 0.8
   qwen/qwen3-next-80b-a3b-instruct:
-    input: 0.09
-    cache_read: 0.09
+    input: 0.1
+    cache_read: 0.07
     output: 1.1
   qwen/qwen3-vl-235b-a22b-instruct:
-    input: 0.2
-    cache_read: 0.11
-    output: 0.88
+    input: 0.21
+    cache_read: 0.1
+    output: 1.9
   qwen/qwen3-vl-30b-a3b-instruct:
     input: 0.15
     cache_read: 0.15
@@ -1344,13 +1344,13 @@ models:
     cache_read: 0.045
     output: 1.5
   qwen/qwen3.5-35b-a3b:
-    input: 0.15
-    cache_read: 0.05
-    output: 1
+    input: 0.065
+    cache_read: 0.0325
+    output: 0.75
   qwen/qwen3.5-397b-a17b:
-    input: 0.6
-    cache_read: 0.12
-    output: 3.6
+    input: 0.45
+    cache_read: 0.22
+    output: 3
   qwen/qwen3.5-9b:
     input: 0.085
     cache_read: 0.0765
@@ -1473,7 +1473,7 @@ models:
     cache_read: 0
     output: 0
   reflection/beam-1.0-501b-a23b:
-    input: 0.3
+    input: 0.26
     cache_read: 0.04
     output: 1
   rekaai/reka-edge:
@@ -1705,9 +1705,9 @@ models:
     cache_read: 0.24
     output: 4
   z-ai/glm-5.1:
-    input: 0.9394
-    cache_read: 0.17446
-    output: 2.9524
+    input: 1.4
+    cache_read: 0.26
+    output: 4.4
   z-ai/glm-5.1:tee:
     input: 0.94
     cache_read: 0.17014
@@ -1782,16 +1782,16 @@ models:
     output: 10
   ~deepseek/deepseek-flash-latest:
     input: 0.034
-    cache_read: 0.007
-    output: 0.4
+    cache_read: 0.009
+    output: 0.46
   ~deepseek/deepseek-flash-latest:tee:
     input: 0.3
     cache_read: 0.006
     output: 1.2
   ~deepseek/deepseek-pro-latest:
-    input: 0.54912
-    cache_read: 0.017472
-    output: 1.64736
+    input: 0.55
+    cache_read: 0.3
+    output: 2
   ~deepseek/deepseek-v4-flash-latest:
     input: 0.06
     cache_read: 0.015
