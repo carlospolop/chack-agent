@@ -206,9 +206,9 @@ models:
     cache_read: 0.0375
     output: 0.15
   deepseek/deepseek-chat:
-    input: 0.2574
-    cache_read: 0.2574
-    output: 1.0287
+    input: 0.32
+    cache_read: 0.32
+    output: 0.89
   deepseek/deepseek-chat-v3-0324:
     input: 0.25
     cache_read: 0.25
@@ -226,9 +226,9 @@ models:
     cache_read: 0.27
     output: 1
   deepseek/deepseek-v3.2:
-    input: 0.28
-    cache_read: 0.028
-    output: 0.42
+    input: 0.26
+    cache_read: 0.13
+    output: 0.38
   deepseek/deepseek-v3.2-exp:
     input: 0.27
     cache_read: 0.27
@@ -262,9 +262,9 @@ models:
     cache_read: 0.018
     output: 0.48
   deepseek/deepseek-v4.1-flash-1017:
-    input: 0.045
-    cache_read: 0.0025
-    output: 0.25
+    input: 0.1
+    cache_read: 0.002
+    output: 0.4
   deepseek/deepseek-v4.1-flash-1017:batch:
     input: 0.035
     cache_read: 0.0029
@@ -281,6 +281,10 @@ models:
     input: 0.05
     cache_read: 0
     output: 0.15
+  deepseek/deepseek-v4.1-flash-1214:tee:
+    input: 0.6
+    cache_read: 0.01
+    output: 1.45
   deepseek/deepseek-v4.1-flash:batch:
     input: 0.05
     cache_read: 0.004
@@ -508,9 +512,9 @@ models:
     cache_read: 0.00864
     output: 0.117
   google/gemma-4-31b-it:
-    input: 0.2
-    cache_read: 0.2
-    output: 0.4
+    input: 0.084
+    cache_read: 0.07
+    output: 0.252
   google/gemma-4-31b-it:free:
     input: 0
     cache_read: 0
@@ -703,6 +707,14 @@ models:
     input: 0.075
     cache_read: 0.0075
     output: 0.075
+  mistralai/mistral-5-flash:
+    input: 0.105
+    cache_read: 0.0125
+    output: 0.3
+  mistralai/mistral-5-nano:
+    input: 0.0525
+    cache_read: 0.00625
+    output: 0.15
   mistralai/mistral-large-2512:
     input: 0.5
     cache_read: 0.05
@@ -772,8 +784,8 @@ models:
     cache_read: 0.182
     output: 15.9
   moonshotai/kimi-k3.1-pro:
-    input: 0.21
-    cache_read: 0.18
+    input: 0.207
+    cache_read: 0.155
     output: 8.1
   moonshotai/kimi-k3.1-pro:batch:
     input: 0.372
@@ -787,10 +799,6 @@ models:
     input: 0.8
     cache_read: 0.8
     output: 1.2
-  morph/morph-v3-fast:batch:
-    input: 0.4
-    cache_read: 0.4
-    output: 0.6
   morph/morph-v3-large:
     input: 0.9
     cache_read: 0.9
@@ -1352,9 +1360,9 @@ models:
     cache_read: 0.22
     output: 3
   qwen/qwen3.5-9b:
-    input: 0.085
-    cache_read: 0.0765
-    output: 0.125
+    input: 0.076
+    cache_read: 0.068
+    output: 0.112
   qwen/qwen3.5-flash-02-23:
     input: 0.065
     cache_read: 0.065
@@ -1414,9 +1422,9 @@ models:
     cache_read: 0.25
     output: 6
   qwen/qwen3.8-27b:
-    input: 0.035
-    cache_read: 0.0175
-    output: 1.5
+    input: 0.45
+    cache_read: 0.1
+    output: 3
   qwen/qwen3.8-27b:batch:
     input: 0.16
     cache_read: 0.04
@@ -1430,10 +1438,6 @@ models:
     cache_read: 0.016
     cache_write: 0.2
     output: 0.47
-  qwen/qwen3.8-flash-next:
-    input: 0.15
-    cache_read: 0.03
-    output: 0.5
   qwen/qwen3.8-max-0902:
     input: 2
     cache_read: 0.25
@@ -1452,9 +1456,9 @@ models:
     cache_read: 0.016
     output: 0.47
   qwen/qwen4-35b-a3b:
-    input: 0.024
-    cache_read: 0.0012
-    output: 0.144
+    input: 0.02
+    cache_read: 0.02
+    output: 0.15
   qwen/qwen4-35b-a3b:tee:
     input: 0.029
     cache_read: 0.00145
@@ -1465,17 +1469,17 @@ models:
     cache_write: 1.78125
     output: 4.275
   radixark/daisyrose-27b:
-    input: 0.15
-    cache_read: 0.0375
-    output: 1.875
+    input: 0.2
+    cache_read: 0.05
+    output: 2.5
   recursive/flint-v1.1:free:
     input: 0
     cache_read: 0
     output: 0
   reflection/beam-1.0-501b-a23b:
-    input: 0.26
-    cache_read: 0.04
-    output: 1
+    input: 0.125
+    cache_read: 0.015
+    output: 0.4
   rekaai/reka-edge:
     input: 0.1
     cache_read: 0.1
@@ -1573,9 +1577,9 @@ models:
     cache_read: 0.27
     output: 5
   thinkingmachines/inkling-2-mini:
-    input: 0.075
-    cache_read: 0.015
-    output: 0.3
+    input: 0.06
+    cache_read: 0.012
+    output: 0.24
   thinkingmachines/inkling-2-mini:tee:
     input: 0.0241
     cache_read: 0.0113993
@@ -1604,10 +1608,6 @@ models:
     input: 0.03
     cache_read: 0.003
     output: 0.12
-  upstage/solar-pro-4-contributor:
-    input: 0.09
-    cache_read: 0.018
-    output: 0.36
   upstage/solar-pro4:
     input: 0.15
     cache_read: 0.03
@@ -1689,9 +1689,9 @@ models:
     cache_read: 0.05
     output: 0.9
   z-ai/glm-4.7:
-    input: 0.4
-    cache_read: 0.08
-    output: 1.75
+    input: 0.6
+    cache_read: 0.11
+    output: 2.2
   z-ai/glm-4.7-flash:
     input: 0.0605
     cache_read: 0.0605
@@ -1785,9 +1785,9 @@ models:
     cache_read: 0.009
     output: 0.46
   ~deepseek/deepseek-flash-latest:tee:
-    input: 0.3
-    cache_read: 0.006
-    output: 1.2
+    input: 0.6
+    cache_read: 0.01
+    output: 1.45
   ~deepseek/deepseek-pro-latest:
     input: 0.55
     cache_read: 0.3
@@ -1826,8 +1826,8 @@ models:
     cache_read: 0.182
     output: 15.9
   ~moonshotai/kimi-pro-latest:
-    input: 0.21
-    cache_read: 0.18
+    input: 0.207
+    cache_read: 0.155
     output: 8.1
   ~openai/gpt-astra-latest:
     input: 8
