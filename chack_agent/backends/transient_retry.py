@@ -175,22 +175,24 @@ def _log_retried_answer(logger: logging.Logger, response: Any) -> None:
     )
 
 
-def openai_http_client(logger: logging.Logger) -> Any:
+def openai_http_client(logger: logging.Logger, *, base_url=None) -> Any:
     """A sync httpx client for an OpenAI SDK client that logs each transient
     answer (status and attempt); the SDK logs the delay it waits."""
     from openai import DefaultHttpxClient
+    from chack_tools.model_proxy import model_http_kwargs
 
     def on_response(response: Any) -> None:
         _log_retried_answer(logger, response)
 
-    return DefaultHttpxClient(event_hooks={"response": [on_response]})
+    return DefaultHttpxClient(event_hooks={"response": [on_response]}, **model_http_kwargs(base_url))
 
 
-def openai_async_http_client(logger: logging.Logger) -> Any:
+def openai_async_http_client(logger: logging.Logger, *, base_url=None) -> Any:
     """The async counterpart of ``openai_http_client``."""
     from openai import DefaultAsyncHttpxClient
+    from chack_tools.model_proxy import model_http_kwargs
 
     async def on_response(response: Any) -> None:
         _log_retried_answer(logger, response)
 
-    return DefaultAsyncHttpxClient(event_hooks={"response": [on_response]})
+    return DefaultAsyncHttpxClient(event_hooks={"response": [on_response]}, **model_http_kwargs(base_url))

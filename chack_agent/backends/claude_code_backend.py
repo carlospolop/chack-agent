@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any
 
+from chack_tools.model_proxy import MODEL_ENV_KEYS, model_cli_environment
 from chack_tools.telemetry import OTEL_CHILD_ENV_NAMES, child_process_env
 from chack_tools.agents_toolset import AgentsToolset
 from chack_tools.run_lifecycle import run_state_dir
@@ -1235,7 +1236,7 @@ class ClaudeCodeExecutor:
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
-                env=env,
+                env=model_cli_environment(env),
                 cwd=exec_cwd,
                 start_new_session=True,
             )
@@ -2330,6 +2331,7 @@ PYEOF
             "CHACK_CHATGPT_ASYNC_API_URL",
             "CHACK_CHATGPT_ASYNC_API_SECRET",
             "PATH",
+            *MODEL_ENV_KEYS,
             "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
             "NO_PROXY", "no_proxy", "NAXUS_DISCOVERY_PROXY",
             "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE",

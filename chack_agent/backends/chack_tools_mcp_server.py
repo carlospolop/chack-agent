@@ -793,6 +793,13 @@ def _register_tools(mcp: FastMCP, tools: list[Any], state: _ServerPolicyState) -
 
 
 def main() -> None:
+    from chack_tools.model_proxy import PROXY_KEYS, TOOL_PROXY_ENV, tool_environment
+
+    restored = tool_environment(dict(os.environ), nested_models=True)
+    for key in (*PROXY_KEYS, TOOL_PROXY_ENV):
+        if key not in restored:
+            os.environ.pop(key, None)
+    os.environ.update(restored)
     parent_watchdog_stop = threading.Event()
     transport_hint = (
         str(os.environ.get("CHACK_MCP_TRANSPORT", "stdio") or "stdio")

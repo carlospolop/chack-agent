@@ -21,6 +21,7 @@ from typing import Any, Optional
 
 import requests
 
+from chack_tools.model_proxy import MODEL_ENV_KEYS, model_cli_environment, model_requests_kwargs
 from chack_tools.telemetry import OTEL_CHILD_ENV_NAMES, child_process_env
 from chack_tools.agents_toolset import AgentsToolset
 from chack_tools.run_lifecycle import run_state_dir
@@ -1199,7 +1200,7 @@ class CodexExecutor:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            env=env,
+            env=model_cli_environment(env),
             cwd=exec_cwd or None,
             start_new_session=True,
         )
@@ -1956,6 +1957,7 @@ class CodexExecutor:
                 json=request_body,
                 stream=True,
                 timeout=(30, timeout_seconds),
+                **model_requests_kwargs(url),
             )
             if int(response.status_code) != 200:
                 return (
@@ -2133,7 +2135,7 @@ class CodexExecutor:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
-                env=env,
+                env=model_cli_environment(env),
                 cwd=exec_cwd or None,
                 start_new_session=True,
             )
@@ -2998,6 +3000,7 @@ class CodexExecutor:
             "PATH",
             # Discovery tools run inside this MCP subprocess, not in the
             # model CLI process. Preserve its capture proxy and trusted CA.
+            *MODEL_ENV_KEYS,
             "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
             "NO_PROXY", "no_proxy", "NAXUS_DISCOVERY_PROXY",
             "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE",

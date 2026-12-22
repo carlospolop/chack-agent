@@ -206,6 +206,16 @@ class _HTTPSHandler(_CancellableConnections, urllib.request.HTTPSHandler):
     pass
 
 
+class _ModelProxyHandler(urllib.request.ProxyHandler):
+    """Use the explicitly selected model router even when the API is in NO_PROXY.
+
+    The loopback router, rather than urllib's process-wide bypass check, owns
+    the original capture/bypass policy for this purpose-specific connection.
+    """
+    def proxy_open(self, request, proxy, scheme):
+        request.set_proxy(urllib.parse.urlsplit(proxy).netloc, "http")
+
+
 _MODELS_SEGMENT = "/models/"
 
 
@@ -747,7 +757,11 @@ class GeminiGatewayRelay:
         )
         self._keepalive_after_seconds = keepalive_after_seconds
         self._keepalive_every_seconds = keepalive_every_seconds
-        self._opener = urllib.request.build_opener(_NoRedirect(), _HTTPHandler(), _HTTPSHandler())
+        from chack_tools.model_proxy import model_http_kwargs
+
+        proxy = model_http_kwargs(self._upstream_base_url).get("proxy")
+        handlers = [_ModelProxyHandler({"https": proxy})] if proxy else []
+        self._opener = urllib.request.build_opener(*handlers, _NoRedirect(), _HTTPHandler(), _HTTPSHandler())
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._usage_lock = threading.Lock()
