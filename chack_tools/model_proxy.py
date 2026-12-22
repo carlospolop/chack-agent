@@ -31,6 +31,9 @@ _ROUTERS = {}
 _LOCK = threading.Lock()
 
 
+DIRECT_AUTH_HOSTS = ("auth.openai.com", "auth0.openai.com", "oauth2.googleapis.com")
+
+
 def _matches(host, names):
     host = host.lower().rstrip(".")
     return any(host == name or host.endswith("." + name) for name in names)
@@ -227,7 +230,8 @@ class ModelRouter:
                 raise ValueError("Invalid CONNECT authority")
             bypassed = self._bypassed(host, port)
             original = None if bypassed else self.original_proxy
-            eligible = (_matches(host, self.models) and not _matches(host, self.protected)
+            eligible = (_matches(host, self.models) and not _matches(host, DIRECT_AUTH_HOSTS)
+                        and not _matches(host, self.protected)
                         and (not self.original_proxy or bypassed))
             if eligible:
                 try:
