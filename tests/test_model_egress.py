@@ -27,7 +27,7 @@ def origin(tmp_path):
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                     "-keyout", str(key), "-out", str(cert), "-subj", "/CN=api.vendor.test",
-                    "-addext", "subjectAltName=DNS:api.vendor.test,DNS:target.vendor.test"],
+                    "-addext", "subjectAltName=DNS:api.vendor.test,DNS:target.vendor.test,DNS:auth.openai.com,DNS:oauth2.googleapis.com"],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     calls = []
     class Handler(BaseHTTPRequestHandler):
@@ -468,3 +468,25 @@ def test_a_failure_after_tunnel_acceptance_is_not_replayed_on_another_route(orig
             with pytest.raises(httpx.TransportError):
                 client.post(url, content=b"never-duplicate")
         assert len(connections) == 1 and not attempted_original and not calls
+
+
+@pytest.mark.parametrize("auth_host", ["auth.openai.com", "oauth2.googleapis.com"])
+def test_native_authentication_uses_original_route_while_model_traffic_uses_relay(origin, monkeypatch, auth_host):
+    port, cert, calls = origin
+    with relay(port) as (remote, connections):
+        env = dict(os.environ, CHACK_MODEL_EGRESS_PROXY=remote, CHACK_MODEL_EGRESS_CUSTOM_HOSTS="api.vendor.test")
+        native = mp.model_cli_environment(env)
+        actual_connect = mp.asyncio.open_connection
+        original_auth = []
+        async def connect(host, connection_port, **kwargs):
+            if host == auth_host:
+                original_auth.append(host)
+                host, connection_port = "127.0.0.1", port
+            return await actual_connect(host, connection_port, **kwargs)
+        monkeypatch.setattr(mp.asyncio, "open_connection", connect)
+        with httpx.Client(proxy=native["HTTPS_PROXY"], verify=ssl.create_default_context(cafile=cert)) as client:
+            assert client.post(f"https://{auth_host}:{port}/oauth/token", content=b"refresh_token=fake").status_code == 200
+            assert client.post(f"https://api.vendor.test:{port}/v1/responses", content=b"model-payload").status_code == 200
+        assert original_auth == [auth_host]
+        assert len(connections) == 1 and b"api.vendor.test" in connections[0]
+        assert [call[1] for call in calls] == [b"refresh_token=fake", b"model-payload"]
