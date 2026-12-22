@@ -10,6 +10,7 @@ except ImportError:
     function_tool = None
 
 from .config import ToolsConfig
+from .model_proxy import tool_environment
 from .run_lifecycle import (
     active_task_session_id,
     register_process_group,
@@ -30,6 +31,7 @@ def _command_env() -> dict[str, str]:
         for key, value in os.environ.items()
         if not key.startswith("OTEL_") and key not in {"TRACEPARENT", "TRACESTATE"}
     }
+    env = tool_environment(env)
     caller = env.pop("CHACK_CALLER_PYTHONPATH_JSON", None)
     if caller is None:
         return env

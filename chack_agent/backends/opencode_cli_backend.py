@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from chack_tools.model_proxy import model_cli_environment
 from chack_tools.agents_toolset import AgentsToolset
 from chack_tools.cancellation import cancellation_requested, register_process, unregister_process
 from chack_tools.run_lifecycle import run_state_dir
@@ -825,7 +826,7 @@ class OpencodeCliExecutor:
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
-                env=env,
+                env=model_cli_environment(env),
                 cwd=exec_cwd,
                 start_new_session=True,
             )

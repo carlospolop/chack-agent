@@ -1401,8 +1401,8 @@ def build_executor(
         # A 408/429/5xx answer or a dropped connection is retried a bounded
         # number of times with jittered backoff; the hooks log each one.
         max_retries=CLIENT_MAX_RETRIES,
-        http_client=openai_http_client(_LOGGER),
-        http_async_client=openai_async_http_client(_LOGGER),
+        http_client=openai_http_client(_LOGGER, base_url=route.base_url),
+        http_async_client=openai_async_http_client(_LOGGER, base_url=route.base_url),
         default_headers=dict(route.headers) or None,
         reasoning_effort=normalize_thinking_effort(config.agent.thinking_effort),
         # Server tools would otherwise switch langchain to the Responses API,

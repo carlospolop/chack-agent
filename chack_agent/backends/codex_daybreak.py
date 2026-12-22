@@ -41,6 +41,8 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+from chack_tools.model_proxy import model_requests_kwargs
+
 _LOGGER = logging.getLogger("chack.codex_backend")
 
 DAYBREAK_MODE_ENV = "CHACK_CODEX_DAYBREAK"
@@ -380,6 +382,7 @@ def probe_chatgpt_catalog(
                 "Accept": "application/json",
             },
             timeout=max(1.0, float(timeout_seconds)),
+            **model_requests_kwargs(f"{base_url.rstrip('/')}/models"),
         )
     except Exception as exc:
         return None, f"catalog request failed: {type(exc).__name__}"

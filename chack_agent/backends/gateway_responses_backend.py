@@ -492,7 +492,7 @@ def _configure_client_factory(config: ChackConfig) -> tuple[GatewayRoute, Callab
             api_key=route.api_key,
             default_headers=headers or None,
             max_retries=CLIENT_MAX_RETRIES,
-            http_client=openai_async_http_client(_LOGGER),
+            http_client=openai_async_http_client(_LOGGER, base_url=route.base_url),
         )
 
     # Gateways do not serve OpenAI's tracing endpoints.

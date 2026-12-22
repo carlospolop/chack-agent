@@ -121,6 +121,8 @@ On gateway and OpenRouter runs, requests that carry tools are sent without the o
 
 Some gateway models end a run without an answer: the provider breaks their tool calls (Kimi K2.5 tool names leaking `<|tool_call_argument_begin|>`), the model writes a tool call as text instead of calling it, or it fills the output schema with a placeholder such as `pending`. Chack does not return those as answers. The run fails with `error` `backend_failure_malformed_tool_call` or `backend_failure_no_answer`, both under the `backend_failure` prefix, so callers can retry or move to another model. Whether an agent had to use its tools is the agent's own rule: set `required_tool_names` for agents whose answer is only valid after a tool call, since a model may answer without calling any.
 
+Optional [model-only egress](docs/model_egress.md) routes supported HTTPS model clients through a private CONNECT relay while preserving tool routing. It is disabled unless configured.
+
 ## Tools
 
 `ToolsConfig` exposes local execution, browser and search tools, PDF extraction, specialist researchers, ChatGPT browser researchers, sub-Chack delegation, parallel research, a research administrator, and a shared research queue. Individual tools and source integrations are enabled with fields in [`chack_tools/config.py`](chack_tools/config.py), which is the source of truth.

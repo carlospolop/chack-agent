@@ -120,11 +120,15 @@ def build_long_term_memory(
 
     backend_type = resolve_backend_type(config)
     route = get_gateway_route(config, model_name=model_name)
+    from openai import DefaultAsyncHttpxClient
+    from chack_tools.model_proxy import model_http_kwargs
+    proxy_kwargs = model_http_kwargs(route.base_url) if route is not None else {}
     if route is not None:
         client = AsyncOpenAI(
             base_url=route.base_url,
             api_key=route.api_key,
             default_headers=route.headers or None,
+            **({"http_client": DefaultAsyncHttpxClient(**proxy_kwargs)} if proxy_kwargs else {}),
         )
         model = OpenAIResponsesModel(model=route.model_name, openai_client=client)
 

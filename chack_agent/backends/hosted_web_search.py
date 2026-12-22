@@ -19,6 +19,7 @@ from typing import Any
 
 import requests
 
+from chack_tools.model_proxy import model_requests_kwargs
 from ..llm_gateway import GatewayRoute
 from .web_search_fallback import keyless_web_search_enabled, web_search_enabled
 
@@ -94,6 +95,7 @@ def gateway_serves_hosted_web_search(route: GatewayRoute) -> bool:
             },
             headers={"Authorization": f"Bearer {route.api_key}", **dict(route.headers)},
             timeout=60,
+            **model_requests_kwargs(route.base_url),
         )
         body = (response.json() or {}) if response.status_code == 200 else {}
         supported = not body.get("error") and any(

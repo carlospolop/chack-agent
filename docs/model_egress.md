@@ -1,0 +1,17 @@
+# Model egress
+
+[`chack_tools/model_proxy.py`](../chack_tools/model_proxy.py) optionally starts a loopback CONNECT router for OpenAI-compatible SDK clients, synchronous compaction, gateway memory summaries, provider catalog/search probes, and Codex, Claude Code, Gemini and OpenCode CLI processes. Gemini gateway calls use the same transport. Without `CHACK_MODEL_EGRESS_PROXY`, existing transports are unchanged.
+
+The caller supplies `CHACK_MODEL_EGRESS_PROXY=http://<private IPv4>:<port>`: a reachable CONNECT relay whose internet path bypasses NAT. Only RFC1918 or loopback IP addresses are accepted. Restrict its listener to authorized workers with network controls; this setting provides no relay authentication. The caller owns relay deployment, capacity and health. A public proxy address reached through NAT does not remove NAT processing charges.
+
+The router selects `MODEL_HOSTS` and explicitly verified custom hosts in `CHACK_MODEL_EGRESS_CUSTOM_HOSTS` (comma-separated names). Check gateway inference, streaming and source-IP restrictions through the relay before adding it. Unknown gateways keep their original path. HTTP model URLs, including local Gemini translation relays, keep their original transport.
+
+`CHACK_MODEL_EGRESS_PROTECTED_HOSTS` and the capture integration's `NAXUS_PROXY_TARGET_HOSTS` exclude target hosts and their descendants. If the caller has an HTTPS/ALL proxy, only model hosts in its original `NO_PROXY` can use the relay. Every other CONNECT follows the original proxy and bypass policy, including lowercase variable precedence and Basic proxy authentication. Original SOCKS or other non-HTTP proxy configurations disable this optimization. HTTP traffic is streamed through `http_proxy.py` with the original HTTP proxy/bypass policy, end-to-end headers and encoded bodies. h11 preserves persistent-connection message boundaries; HTTPX owns upstream pooling. Hop-by-hop headers are handled on each connection.
+
+The CLI receives a separate proxy environment. The Chack MCP server restores original proxy variables before starting tools; exec restores them again before launching a shell and removes model egress settings. Native web tools remain behind the routing proxy, which preserves their original path. SDK clients receive a client-specific proxy; the process-wide proxy environment is never rewritten.
+
+CONNECT preserves provider TLS, certificates, payloads, response streaming and WebSocket upgrades. The router neither decrypts traffic nor changes models, caching, codecs, context or tool budgets. If the relay cannot establish the tunnel within one second, the router tries the original path before accepting client TLS bytes. Once accepted it never replays requests: transport failures remain the SDK/CLI's responsibility under its existing retry policy.
+
+Each process caches at most 32 original-environment routers, each accepting at most 2,048 connections. Cache exhaustion, invalid settings or listener startup failure retain the original transport. Streams use bounded buffers. Shutdown logs one aggregate `Model egress totals` line with relay/fallback connection counts and relayed TLS byte counts; it contains no destinations, requests or credentials. These counters measure traffic for cost checks without packet or flow logging.
+
+`tests/test_model_egress.py` exercises real TLS streams, WebSocket upgrade bytes, pre-tunnel fallback, original capture routing, protected targets, exec isolation and installed CLI requests against local endpoints. CLI tests skip when the executable is absent.

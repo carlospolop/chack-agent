@@ -104,7 +104,7 @@ def _configure_client_factory(config: ChackConfig) -> Callable[[], AsyncOpenAI]:
             base_url=base_url,
             organization=organization,
             max_retries=CLIENT_MAX_RETRIES,
-            http_client=openai_async_http_client(_LOGGER),
+            http_client=openai_async_http_client(_LOGGER, base_url=base_url),
         )
 
     return _new_client
@@ -687,10 +687,14 @@ class AgentsExecutor:
             )
             base_url = os.environ.get("OPENAI_BASE_URL", "").strip() or None
             organization = str(self._config.credentials.openai_org_id or "").strip() or None
+            from openai import DefaultHttpxClient
+            from chack_tools.model_proxy import model_http_kwargs
+            proxy_kwargs = model_http_kwargs(base_url)
             client = OpenAI(
                 api_key=api_key or None,
                 base_url=base_url,
                 organization=organization,
+                **({"http_client": DefaultHttpxClient(**proxy_kwargs)} if proxy_kwargs else {}),
             )
             compacted = client.responses.compact(
                 model=self._compaction_model,

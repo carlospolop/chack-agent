@@ -54,3 +54,7 @@ jobs:
           tests/test_pricing_lookup.py
           tests/test_pricing_refresh.py
           tests/test_required_tool_calls.py
+          tests/test_model_egress.py
+          tests/test_gemini_gateway_relay.py
+          tests/test_exec_env_per_agent.py
+          tests/test_chack_tools_mcp_server.py
