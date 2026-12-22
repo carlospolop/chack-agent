@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.server
+import gzip
 import os
 import subprocess
 import sys
@@ -412,3 +413,55 @@ def test_a_batch_the_collector_refuses_is_a_warning_not_an_error(tmp_path):
     assert failures, done.stderr
     assert all(line.startswith("WARNING ") for line in failures), failures
     assert not [line for line in done.stderr.splitlines() if line.startswith(("ERROR", "CRITICAL"))]
+
+
+@pytest.mark.parametrize("trace_compression, expected_encoding", [(None, "gzip"), ("none", None)])
+def test_child_export_preserves_lossless_compression_and_signal_override(tmp_path, monkeypatch,
+                                                                       trace_compression, expected_encoding):
+    _Collector.received = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Collector)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    if trace_compression is None:
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", trace_compression)
+    script = tmp_path / "export_child.py"
+    script.write_text(textwrap.dedent(f"""
+        import sys
+        sys.path.insert(0, {ROOT!r})
+        from chack_tools.telemetry import configure_telemetry
+        from chack_tools.telemetry.otel import start_run_span, end_run_span
+        from opentelemetry import trace
+        assert configure_telemetry()
+        span = start_run_span(name="compressed-child", session_id="s1", model="m", provider="p",
+                              input_text="all evidence retained " * 100, log_context={{}})
+        end_run_span(span, output="complete result")
+        assert trace.get_tracer_provider().force_flush()
+        trace.get_tracer_provider().shutdown()
+    """))
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("OTEL_") and key not in {"TRACEPARENT", "TRACESTATE"}}
+    env.update(child_process_env())
+    try:
+        subprocess.run([sys.executable, str(script)], env=env, check=True, timeout=30)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert len(_Collector.received) == 1
+    path, headers, body = _Collector.received[0]
+    assert path == "/v1/traces"
+    assert {key.lower(): value for key, value in headers.items()}.get("content-encoding") == expected_encoding
+    decoded = gzip.decompress(body) if expected_encoding else body
+    if expected_encoding:
+        assert len(body) < len(decoded)
+    request = ExportTraceServiceRequest.FromString(decoded)
+    [span] = [span for resource in request.resource_spans for scope in resource.scope_spans for span in scope.spans]
+    assert span.name == "compressed-child"
+    attributes = {attribute.key: attribute.value.string_value for attribute in span.attributes}
+    assert attributes["input.value"] == "all evidence retained " * 100
+    assert attributes["output.value"] == "complete result"

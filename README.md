@@ -221,6 +221,7 @@ Nothing is exported unless an endpoint is set. Use the standard OpenTelemetry va
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` | `otlp_endpoint` | OTLP/HTTP collector URL; `/v1/traces` is appended to a base URL |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `otlp_headers` | e.g. `authorization=Bearer <key>` |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` / `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION` | — | HTTP body compression (`gzip` or `none`); the traces-specific value wins. Both settings follow CLI/tool child processes. |
 | `OTEL_SERVICE_NAME` | `otel_service_name` | defaults to `chack-agent` |
 | `OTEL_RESOURCE_ATTRIBUTES` (`openinference.project.name=...`) | `otel_project` | project the traces are grouped under (Phoenix project) |
 
