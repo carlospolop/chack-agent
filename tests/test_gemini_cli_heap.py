@@ -1,4 +1,4 @@
-"""Gemini CLI runs as one process under a bounded V8 heap."""
+"""Gemini CLI runs as one process under a bounded V8 heap and delivers all it prints."""
 from __future__ import annotations
 
 import os
@@ -10,6 +10,7 @@ import pytest
 from chack_agent.backends.gemini_cli_backend import (
     DEFAULT_GEMINI_CLI_HEAP_MB,
     GEMINI_CLI_HEAP_ENV,
+    block_node_output,
     bound_node_heap,
 )
 
@@ -57,3 +58,17 @@ def test_node_applies_the_limit():
     ).stdout.strip()
     # V8 adds its young generation to the old-space limit.
     assert DEFAULT_GEMINI_CLI_HEAP_MB <= int(limit) < DEFAULT_GEMINI_CLI_HEAP_MB + 256
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_output_above_the_pipe_size_survives_an_immediate_exit():
+    env = {**os.environ}
+    env.pop("NODE_OPTIONS", None)
+    bound_node_heap(env)
+    block_node_output(env)
+    printed = subprocess.run(
+        ["node", "-e", "process.stdout.write('x'.repeat(1000000)); process.stdout.write('end'); process.exit(0)"],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    assert printed.stdout == "x" * 1_000_000 + "end"
+    assert printed.stderr == ""

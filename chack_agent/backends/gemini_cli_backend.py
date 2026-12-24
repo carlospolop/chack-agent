@@ -73,6 +73,14 @@ GEMINI_CANCELLED_OUTPUT = "ERROR: Gemini execution cancelled."
 # the CLI's own sizing). A NODE_OPTIONS heap limit the caller set wins.
 GEMINI_CLI_HEAP_ENV = "CHACK_GEMINI_CLI_HEAP_MB"
 DEFAULT_GEMINI_CLI_HEAP_MB = 2048
+# Gemini CLI prints an answer as one stdout event and exits at once. Node writes
+# to a pipe asynchronously and drops what the pipe has not taken when the process
+# exits, so an answer above the pipe's 64 KB was cut and lost whole, with exit
+# code 0. This preload makes the CLI's writes wait for the pipe.
+_BLOCKING_OUTPUT_IMPORT = (
+    "--import=data:text/javascript,"
+    "for(const%20s%20of[process.stdout,process.stderr])s._handle?.setBlocking?.(true)"
+)
 # Gemini CLI ends a run that reaches maxSessionTurns with this error instead
 # of an answer. It counts turns per process, so the resumed run asking for the
 # answer gets its own short budget.
@@ -198,6 +206,13 @@ def bound_node_heap(env: dict[str, str]) -> None:
     options = str(env.get("NODE_OPTIONS") or "").strip()
     if "--max-old-space-size" not in options:
         env["NODE_OPTIONS"] = f"{options} --max-old-space-size={heap_mb}".strip()
+
+
+def block_node_output(env: dict[str, str]) -> None:
+    """Make Node deliver everything the CLI printed before it exits."""
+
+    options = str(env.get("NODE_OPTIONS") or "").strip()
+    env["NODE_OPTIONS"] = f"{options} {_BLOCKING_OUTPUT_IMPORT}".strip()
 
 
 class GeminiCliExecutor:
@@ -943,6 +958,7 @@ class GeminiCliExecutor:
             env.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
         env.update(self._gateway_env)
         bound_node_heap(env)
+        block_node_output(env)
         if self._gemini_headers:
             env["GEMINI_CLI_CUSTOM_HEADERS"] = ", ".join(
                 f"{name}: {value}" for name, value in self._gemini_headers.items()
