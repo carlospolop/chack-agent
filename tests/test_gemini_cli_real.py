@@ -452,3 +452,53 @@ def test_a_handle_to_a_session_the_cli_no_longer_has_starts_a_new_session(monkey
     assert "finished" in result["output"]
     assert any("exec" in step[0].tool for step in result["intermediate_steps"])
     assert executor.cli_session_handle()["session_id"] != "0f6c2f6e-1111-4b7a-9d55-3c1d2a7e9b10"
+
+
+def test_an_answer_larger_than_the_output_pipe_arrives_whole(monkeypatch, tmp_path):
+    answer = json.dumps({"entries": [{"title": f"entry {i}", "text": "word " * 40} for i in range(1000)]})
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            body = b"data: " + json.dumps({
+                "candidates": [{"content": {"parts": [{"text": answer}], "role": "model"},
+                                "finishReason": "STOP", "index": 0}],
+                "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 50000, "totalTokenCount": 50005},
+            }).encode() + b"\r\n\r\n"
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GEMINI_CLI_PATH", GEMINI)
+    monkeypatch.setenv("CHACK_GEMINI_HOME", str(tmp_path / "gemini-home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.chdir(tmp_path)
+    for name in [n for n in os.environ if n.startswith("LLM_GATEWAY_")]:
+        monkeypatch.delenv(name)
+    config = ChackConfig(
+        model=ModelConfig(primary="gemini-3-flash", provider="gemini"),
+        agent=AgentConfig(main_action="test", sub_action="gemini"),
+        session=SessionConfig(max_turns=2, long_term_memory_enabled=False),
+        tools=ToolsConfig(task_steps_manager_enabled=False, exec_enabled=True),
+        credentials=CredentialsConfig(gemini_api_key="fake-gemini-key"),
+        logging=LoggingConfig(level="WARNING"),
+        system_prompt=SYSTEM_PROMPT,
+        env={},
+    )
+    try:
+        output = build_executor(
+            config, system_prompt=SYSTEM_PROMPT, max_turns=2, memory_max_messages=10, memory_reset_to_messages=5
+        ).invoke({"input": "List the entries."})["output"]
+    finally:
+        server.shutdown()
+
+    assert len(answer) > 200_000
+    assert output == answer
