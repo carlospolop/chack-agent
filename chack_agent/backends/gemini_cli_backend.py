@@ -12,6 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import quote
 
 from chack_tools.model_proxy import MODEL_ENV_KEYS, model_cli_environment
 from chack_tools.cancellation import cancellation_requested, register_process, unregister_process
@@ -76,10 +77,12 @@ DEFAULT_GEMINI_CLI_HEAP_MB = 2048
 # Gemini CLI prints an answer as one stdout event and exits at once. Node writes
 # to a pipe asynchronously and drops what the pipe has not taken when the process
 # exits, so an answer above the pipe's 64 KB was cut and lost whole, with exit
-# code 0. This preload makes the CLI's writes wait for the pipe.
-_BLOCKING_OUTPUT_IMPORT = (
-    "--import=data:text/javascript,"
-    "for(const%20s%20of[process.stdout,process.stderr])s._handle?.setBlocking?.(true)"
+# code 0. This preload makes the CLI's writes wait for the pipe. By then Node has
+# applied NODE_OPTIONS to the CLI, so the preload also gives the variable back
+# the caller's value: the commands and tool servers the CLI starts inherit its
+# environment, and the CLI's heap limit made a compiler they ran out of memory.
+_PRELOAD = (
+    "for(const s of[process.stdout,process.stderr])s._handle?.setBlocking?.(true);"
 )
 # Gemini CLI ends a run that reaches maxSessionTurns with this error instead
 # of an answer. It counts turns per process, so the resumed run asking for the
@@ -208,11 +211,22 @@ def bound_node_heap(env: dict[str, str]) -> None:
         env["NODE_OPTIONS"] = f"{options} --max-old-space-size={heap_mb}".strip()
 
 
-def block_node_output(env: dict[str, str]) -> None:
-    """Make Node deliver everything the CLI printed before it exits."""
+def prepare_node_env(env: dict[str, str]) -> None:
+    """Set the Node options Gemini CLI itself runs with, and only the CLI.
 
-    options = str(env.get("NODE_OPTIONS") or "").strip()
-    env["NODE_OPTIONS"] = f"{options} {_BLOCKING_OUTPUT_IMPORT}".strip()
+    It runs under a bounded heap and delivers everything it printed before it
+    exits; what it starts sees the ``NODE_OPTIONS`` ``env`` had.
+    """
+
+    caller_options = env.get("NODE_OPTIONS")
+    bound_node_heap(env)
+    restore = (
+        "delete process.env.NODE_OPTIONS"
+        if caller_options is None
+        else f"process.env.NODE_OPTIONS={json.dumps(caller_options)}"
+    )
+    preload = f"--import=data:text/javascript,{quote(_PRELOAD + restore, safe='')}"
+    env["NODE_OPTIONS"] = f"{env.get('NODE_OPTIONS') or ''} {preload}".strip()
 
 
 class GeminiCliExecutor:
@@ -957,8 +971,7 @@ class GeminiCliExecutor:
             env["GOOGLE_GEMINI_BASE_URL"] = self._gemini_base_url
             env.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
         env.update(self._gateway_env)
-        bound_node_heap(env)
-        block_node_output(env)
+        prepare_node_env(env)
         if self._gemini_headers:
             env["GEMINI_CLI_CUSTOM_HEADERS"] = ", ".join(
                 f"{name}: {value}" for name, value in self._gemini_headers.items()
