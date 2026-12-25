@@ -131,6 +131,7 @@ models:
   grok-4-7: [low, medium, high, xhigh]
   grok-latest: [low, medium, high, xhigh]
   hy4: [none, low, high]
+  hy4-1-flash: [none, high]
   inkling: [none, minimal, low, medium, high, max]
   inkling-2-mini: [none, minimal, low, medium, high, max]
   inkling-2-small: [minimal, low, medium, high, max]
