@@ -2273,6 +2273,22 @@ PYEOF
         self._claude_home = base
         self._write_claude_settings(base)
 
+    def cleanup_runtime_artifacts(self) -> bool:
+        """Remove the session home created for this executor, with its serialized tools."""
+        home = self._claude_home
+        if not home:
+            return False
+        base = os.path.realpath(
+            os.path.expanduser(
+                os.environ.get("CHACK_CLAUDE_HOME_BASE", os.path.expanduser("~/.claude/chack"))
+            )
+        )
+        if os.path.dirname(os.path.realpath(home)) != base:
+            return False
+        shutil.rmtree(home, ignore_errors=True)
+        self._claude_home = None
+        return True
+
     def _write_claude_settings(self, claude_home: str) -> None:
         settings_path = os.path.join(claude_home, "settings.json")
         mcp_env = self._mcp_env_map()
