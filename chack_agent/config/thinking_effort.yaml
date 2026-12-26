@@ -139,6 +139,7 @@ models:
   intellect-4: [low, high, max]
   kimi-k3: [none, low, high, max]
   kimi-k3-1-pro: [none, low, high, max]
+  kimi-k3-2-flash: [low, medium, high, xhigh, max]
   kimi-latest: [none, low, high, max]
   kimi-pro-latest: [none, low, high, max]
   minimax-m3-1-flash: [low, medium, high, xhigh, max]
