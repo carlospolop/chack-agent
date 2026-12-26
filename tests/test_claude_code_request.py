@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,7 +31,9 @@ from chack_agent.config import (
 pytestmark = pytest.mark.skipif(shutil.which("claude") is None, reason="Claude Code CLI not installed")
 
 
-def _capture_first_request(tmp_path, monkeypatch, model: dict | None = None, *, tools_override=None, **tools) -> dict:
+def _capture_first_request(
+    tmp_path, monkeypatch, model: dict | None = None, *, tools_override=None, compact=False, **tools
+) -> dict:
     requests: list[dict] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -55,6 +58,7 @@ def _capture_first_request(tmp_path, monkeypatch, model: dict | None = None, *, 
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home" / ".claude"))
         monkeypatch.setenv("CHACK_CLAUDE_HOME_BASE", str(tmp_path / "claude-homes"))
         workdir = tmp_path / "work"
         workdir.mkdir(parents=True)
@@ -84,7 +88,7 @@ def _capture_first_request(tmp_path, monkeypatch, model: dict | None = None, *, 
         env.pop("ANTHROPIC_AUTH_TOKEN", None)
         env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         subprocess.run(
-            executor._build_command("Run printf alpha"),
+            executor._build_command("Run printf alpha", resume_compaction=compact),
             input="Run printf alpha",
             env=env,
             cwd=workdir,
@@ -96,6 +100,25 @@ def _capture_first_request(tmp_path, monkeypatch, model: dict | None = None, *, 
         server.shutdown()
     assert requests, "Claude Code sent no model request"
     return max(requests, key=lambda request: len(request.get("tools") or []))
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_no_tools_never_starts_user_mcp_servers(tmp_path, monkeypatch, compact):
+    profile = tmp_path / "home" / ".claude"
+    profile.mkdir(parents=True)
+    marker = tmp_path / "user-server-started"
+    server = {
+        "command": sys.executable,
+        "args": ["-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)],
+    }
+    (profile / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"user_only": server}}), encoding="utf-8"
+    )
+    request = _capture_first_request(
+        tmp_path, monkeypatch, tools_override=None if compact else [], compact=compact
+    )
+    assert not marker.exists()
+    assert not request.get("tools")
 
 
 def test_a_run_sends_its_tools_and_no_unused_builtin_ones(tmp_path, monkeypatch):

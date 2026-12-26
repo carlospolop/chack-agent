@@ -130,6 +130,8 @@ _CODEX_UNUSED_PROMPT_PARTS_OFF = (
     "features.sleep_tool = false",
     # Offers to install plugins, which nobody can approve in a headless run.
     "features.tool_suggest = false",
+    # Even single-agent model entries can expose list_agent_models.
+    "features.multi_agent = false",
     # The signed-in account's apps (its web search, Drive, GitHub, ...) would
     # reach the run past its own tool list and web setting.
     "features.apps = false",
@@ -178,13 +180,20 @@ def _codex_single_agent_catalog(
     if not file_tools:
         # The catalog is the only switch for Codex's file-editing tool.
         overrides["apply_patch_tool_type"] = None
-    return {
-        "models": [
-            {**entry, **overrides} if isinstance(entry, dict) else entry
-            for entry in models
-        ]
-    }
-
+    # The catalog is shared across runs. Only filter the per-run copy.
+    entries = []
+    for entry in models:
+        if not isinstance(entry, dict):
+            entries.append(entry)
+            continue
+        model_entry = {**entry, **overrides}
+        tools = entry.get("experimental_supported_tools")
+        if isinstance(tools, list):
+            model_entry["experimental_supported_tools"] = [
+                name for name in tools if name != "send_message_to_user_async"
+            ]
+        entries.append(model_entry)
+    return {"models": entries}
 
 
 def _cleanup_isolated_codex_home(codex_home: str, home_base: str) -> bool:
@@ -3290,8 +3299,8 @@ class CodexExecutor:
 
         Chack runs are single non-interactive agents, but the catalog puts
         current models in multi-agent mode, which adds agent-management tools
-        and instructions to every request; the ``multi_agent`` feature flags
-        do not turn it off. Returns "" (catalog untouched) when the CLI cannot
+        and instructions independently of the CLI feature switch.
+        Returns "" (catalog untouched) when the CLI cannot
         list its catalog or the model is not in it, so no model loses its
         real settings.
         """

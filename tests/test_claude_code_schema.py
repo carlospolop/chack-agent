@@ -1,9 +1,11 @@
+import errno
 import logging
 import json
 import io
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -553,12 +555,13 @@ def test_claude_large_cached_prefix_is_passed_in_a_file_the_kernel_accepts(tmp_p
     assert stable.strip() in executor._cacheable_system_prompt
     # The same arguments can be handed to exec (the prefix inline fails with E2BIG).
     assert subprocess.run(["true", *command[1:]], check=False).returncode == 0
-    inline = [*command[1:command.index("--system-prompt-file")], "--system-prompt", executor._cacheable_system_prompt]
-    try:
-        subprocess.run(["true", *inline], check=False)
-        raise AssertionError("an inline 260 KB argument should exceed the kernel limit")
-    except OSError as exc:
-        assert exc.errno == 7
+    # Linux limits a single argument to 32 pages. macOS can accept the
+    # same 260 KB inline argument, but must still use the file path above.
+    if sys.platform == "linux" and len(stable) > 32 * os.sysconf("SC_PAGE_SIZE"):
+        inline = [*command[1:command.index("--system-prompt-file")], "--system-prompt", executor._cacheable_system_prompt]
+        with pytest.raises(OSError) as exc:
+            subprocess.run(["true", *inline], check=False)
+        assert exc.value.errno == errno.E2BIG
 
 
 def test_claude_unmarked_prompt_still_caches_shared_system_layer() -> None:

@@ -187,6 +187,7 @@ def test_the_real_cli_sends_no_agent_management_tools(tmp_path, monkeypatch):
     assert tool_groups, "the prompt lists no tools at all"
     assert "collaboration" not in tool_groups
     assert "spawn_agent" not in developer_text
+    assert "list_agent_models" not in developer_text
 
 
 def _rendered_prompt(codex_home: str) -> list:
@@ -234,6 +235,7 @@ def test_the_real_cli_sends_no_interactive_only_prompt_parts(tmp_path, monkeypat
     assert "<permissions instructions>" not in text
     assert "<collaboration_mode>" not in text
     assert "request_plugin_install" not in text
+    assert "send_message_to_user_async" not in text
     # The task itself is still sent.
     assert "hello" in text
 

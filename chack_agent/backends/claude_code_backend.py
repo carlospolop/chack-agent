@@ -1915,7 +1915,10 @@ PYEOF
             "--include-partial-messages",
             "--allow-dangerously-skip-permissions",
             "--dangerously-skip-permissions",
-            # Load only user settings (Chack's isolated configuration): the
+            # --tools "" suppresses built-ins but still starts user MCP servers.
+            # Only load explicitly supplied servers, even during compaction.
+            "--strict-mcp-config",
+            # Load only user settings: the
             # working directory is often a repository under audit, and its
             # CLAUDE.md, .claude/ settings, hooks, skills and agents are
             # untrusted input that would also cost tokens on every request.
@@ -1933,7 +1936,6 @@ PYEOF
                         self._claude_home or os.getcwd(),
                         "settings.json",
                     ),
-                    "--strict-mcp-config",
                 ]
             )
         if not resume_compaction and has_cli_tools:
