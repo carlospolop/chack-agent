@@ -43,6 +43,7 @@ from .claude_code_backend import _terminate_process_tree
 from .cli_process import END_OF_OUTPUT, CliLineReader, apply_pinned_exec_cwd, cli_exec_timeout_seconds, prefer_oom_kill
 from .final_answer import FINAL_ANSWER_PROMPT, FINAL_ANSWER_TURNS
 from .gemini_gateway_relay import GeminiGatewayRelay
+from .prompt_cache import split_prompt_cache_breakpoint
 from .tool_process_log import TOOL_PROCESS_LOG_ENV, ToolProcessCallLog, call_logging_requested
 from .playwright_mcp import playwright_mcp_is_available, playwright_mcp_server_config
 from .tool_payloads import (
@@ -535,6 +536,9 @@ class GeminiCliExecutor:
         if schema_lines:
             schema_block = "\n\n" + "\n".join(schema_lines)
 
+        # Gemini caches implicitly. Keep both sides in the user role and
+        # remove only the Chack delimiter, preserving the original whitespace.
+        user_input = split_prompt_cache_breakpoint(user_input).prompt_without_marker
         prompt_parts = [p for p in (user_input, policy_block, schema_block) if p.strip()]
         return "\n".join(prompt_parts)
 
@@ -1095,18 +1099,21 @@ class GeminiCliExecutor:
                     ),
                 },
             },
-            "mcpServers": {
-                "chack_tools": {
-                    "command": sys.executable,
-                    "args": mcp_server_args(),
-                    "env": self._gemini_mcp_env_map(),
-                    "trust": True,
-                    "timeout": int(
-                        os.environ.get("CHACK_GEMINI_MCP_TOOL_TIMEOUT_MS", "300000")
-                    ),
-                }
-            },
+            "mcpServers": {},
         }
+        # The CLI starts every configured server even for an empty tool list.
+        # Keep the core allowlist in place so native tools stay disabled.
+        if json.loads(self._allowed_tools_json or "[]"):
+            server = {
+                "command": sys.executable,
+                "args": mcp_server_args(),
+                "env": self._gemini_mcp_env_map(),
+                "trust": True,
+                "timeout": int(os.environ.get("CHACK_GEMINI_MCP_TOOL_TIMEOUT_MS", "300000")),
+            }
+            if tools_cwd:
+                server["cwd"] = tools_cwd
+            settings_payload["mcpServers"]["chack_tools"] = server
         # Headless Gemini CLI exits when no auth type is selected.
         settings_payload["security"] = {
             "auth": {"selectedType": "gemini-api-key" if self._gemini_api_key else "vertex-ai"}
@@ -1114,8 +1121,6 @@ class GeminiCliExecutor:
         # Prompt sections for features a Chack run never uses.
         settings_payload["skills"] = {"enabled": False}
         settings_payload["general"] = {"topicUpdateNarration": False}
-        if tools_cwd:
-            settings_payload["mcpServers"]["chack_tools"]["cwd"] = tools_cwd
         if self._playwright_mcp_enabled():
             pw_cfg = playwright_mcp_server_config()
             pw_cfg["timeout"] = int(
@@ -1561,7 +1566,7 @@ def build_executor(
         max_tools_used=max(0, int(config.tools.max_tools_used or 0)),
         require_task_steps_manager_init_first=require_task_steps_manager_init_first,
         output_schema_json=(
-            json.dumps(config.agent.output_schema_json, ensure_ascii=False)
+            json.dumps(config.agent.output_schema_json, ensure_ascii=False, separators=(",", ":"))
             if getattr(config.agent, "output_schema_json", None)
             else ""
         ),

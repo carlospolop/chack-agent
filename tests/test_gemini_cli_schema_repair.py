@@ -488,3 +488,14 @@ def test_an_unusable_session_handle_leaves_the_run_on_a_new_session(fake_gemini,
     assert "-r" not in fake_gemini.calls[0]
     assert executor.cli_session_handle()["session_id"] == "gem-new"
     assert not (home / ".gemini").exists()
+
+
+def test_cache_boundary_keeps_the_complete_user_message_and_schema(fake_gemini):
+    from chack_agent.backends.prompt_cache import PROMPT_CACHE_BREAKPOINT
+
+    fake_gemini.script([_run(json.dumps(VALID))])
+    _executor().invoke({"input": f"shared text\n{PROMPT_CACHE_BREAKPOINT}task text"})
+    [prompt] = fake_gemini.prompts
+    assert prompt.split("### OUTPUT CONTRACT")[0].rstrip() == "shared text\ntask text"
+    schema, _ = json.JSONDecoder().raw_decode(prompt.split("Schema:\n", 1)[1])
+    assert schema == SCHEMA
