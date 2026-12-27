@@ -854,3 +854,17 @@ def test_opencode_reads_no_instructions_or_config_from_the_working_directory(fak
     # AGENTS.md / CLAUDE.md, project skills and the project's opencode.json,
     # plugins and agents are all skipped.
     assert fake_opencode.calls[0]["env"] == {flag: "1" for flag in flags}
+
+
+def test_tool_catalog_size_does_not_expand_the_agent_prompt(fake_opencode):
+    executor = _build(_gateway_config("gpt-6-sol", agent=_schema_agent()))
+    prompts = []
+    for size in (1, 200):
+        names = [f"lookup_{i}" for i in range(size)]
+        executor._allowed_tools_json = json.dumps(names)
+        assert executor._compose_prompt("Describe the record.") == "Describe the record."
+        prompts.append(executor.build_opencode_config()["agent"]["chack"]["prompt"])
+        assert json.loads(executor._build_env()["CHACK_ALLOWED_TOOLS_JSON"]) == names
+    assert prompts[0] == prompts[1]
+    schema, _ = json.JSONDecoder().raw_decode(prompts[0].split("Schema:\n", 1)[1])
+    assert schema == _REPAIR_SCHEMA

@@ -472,12 +472,10 @@ class OpencodeCliExecutor:
             return str(user_input or "")
 
         policy_lines: list[str] = []
-        tool_names = self._allowed_tool_names()
-        if tool_names:
-            mappings = ", ".join(f"`{name}` -> `{OPENCODE_MCP_TOOL_PREFIX}{name}`" for name in tool_names)
+        # The CLI already sends each tool name with its schema.
+        if self._allowed_tool_names():
             policy_lines.append(
-                "- The configured custom tools come from the `chack_tools` MCP server. "
-                f"Call them by their prefixed names: {mappings}."
+                f"- Use the `{OPENCODE_MCP_TOOL_PREFIX}` prefix for Chack tools as listed."
             )
         if self._require_task_steps_manager_init_first:
             policy_lines.append(
@@ -1190,7 +1188,7 @@ def build_executor(
             and "task_steps_manager" in allowed_tool_names
         ),
         output_schema_json=(
-            json.dumps(config.agent.output_schema_json, ensure_ascii=False)
+            json.dumps(config.agent.output_schema_json, ensure_ascii=False, separators=(",", ":"))
             if getattr(config.agent, "output_schema_json", None)
             else ""
         ),

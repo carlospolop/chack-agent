@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(_GEMINI is None, reason="Gemini CLI not installe
 
 
 def _capture_first_request(
-    tmp_path, monkeypatch, prompt="Run printf alpha", run_backend=False, tools_append=None, **tools
+    tmp_path, monkeypatch, prompt="Run printf alpha", run_backend=False, tools_append=None, tools_override=None, **tools
 ) -> dict:
     requests: list[dict] = []
 
@@ -79,6 +79,7 @@ def _capture_first_request(
             memory_max_messages=10,
             memory_reset_to_messages=5,
             tools_append=tools_append,
+            tools_override=tools_override,
         )
         executor._ensure_gemini_home_and_config()
         executor._write_gemini_settings(executor._gemini_home, tools_cwd=str(workdir))
@@ -240,3 +241,19 @@ def test_a_tool_larger_than_one_environment_string_reaches_the_model(tmp_path, m
     request = _capture_first_request(tmp_path, monkeypatch, run_backend=True, tools_append=[lookup_reference])
 
     assert "mcp_chack_tools_lookup_reference" in _tool_names(request)
+
+
+@pytest.mark.parametrize("web", [False, True])
+def test_empty_tool_override_skips_chack_mcp_startup(tmp_path, monkeypatch, web):
+    from chack_agent.backends import gemini_cli_backend
+
+    started = tmp_path / "mcp-started"
+    monkeypatch.setattr(
+        gemini_cli_backend, "mcp_server_args",
+        lambda: ["-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(started)],
+    )
+    request = _capture_first_request(
+        tmp_path, monkeypatch, tools_override=[], native_web_search_enabled=web
+    )
+    assert not started.exists()
+    assert _tool_names(request) == ({"google_web_search"} if web else set())
