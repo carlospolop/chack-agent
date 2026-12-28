@@ -486,6 +486,8 @@ def cleanup_process_groups(session_id: str, *, grace_seconds: float = 0.5) -> li
 
 def cleanup_run_state(session_id: str) -> None:
     cleanup_process_groups(session_id)
+    from .research_result_state import cleanup_result_state
+    cleanup_result_state(session_id)
     for kind in ("tools", "tool-usage", "token-usage", "budget", "process-groups", "task-manager"):
         path = _state_path(kind, session_id)
         if path is not None:

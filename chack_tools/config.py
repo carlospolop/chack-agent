@@ -75,6 +75,12 @@ class ToolsConfig:
     # the researcher to account for every saved evidence file in key_artifacts or
     # delete it. Keep true by default so preserved research folders are auditable.
     research_strict_artifact_manifest: bool = True
+    # Web researcher only: automatic inventories retained sources and uses a
+    # host inventory; model keeps the legacy researcher relevance manifest.
+    research_artifact_manifest_mode: str = "model"
+    # Optional trusted private scope, owned/cleaned by the caller, for results
+    # that must survive separate run attempts. Otherwise use task run-state.
+    research_results_dir: str = ""
 
     # Curated local research knowledge. Qdrant holds derived chunks/vectors;
     # the SQLite catalogue records source hashes, versions, and ingest state.

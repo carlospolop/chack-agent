@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Any, Optional
 
@@ -81,6 +82,14 @@ class WebSearcherAgentTool:
         self.brave = BraveSearchTool(config)
         self.web = SerpApiWebSearchTool(config)
         self.open = OpenResearchTool(config)
+        mode = str(getattr(config, "research_artifact_manifest_mode", "model"))
+        if mode not in {"model", "automatic"}:
+            raise ValueError("research_artifact_manifest_mode must be model or automatic")
+        self.automatic_artifacts = mode == "automatic"
+        knowledge_mode = str(getattr(config, "knowledge_mode", "off")).strip().lower().replace("-", "_")
+        if self.automatic_artifacts and getattr(config, "knowledge_enabled", False) and knowledge_mode in {"write", "read_write"}:
+            raise ValueError("automatic artifact manifests do not support knowledge writes")
+        self.result_store = None
 
     def _resolved_model(self) -> Optional[str]:
         configured = (self.model_name or "").strip()
@@ -133,6 +142,9 @@ class WebSearcherAgentTool:
         parent_memory_reset_to_messages = max(1, int(ctx.get("memory_reset_to_messages") or parent_memory_max_messages))
         parent_root_session_id = str(ctx.get("session_id") or "").strip()
         evidence_dir = create_subagent_evidence_dir("websearcher", parent_root_session_id)
+        evidence_id = None
+        if self.automatic_artifacts and save_artifacts and self.result_store is not None:
+            evidence_id = self.result_store.register_root(evidence_dir)
         search_note = keyless_web_search_note(tools)
         if search_note:
             prompt = f"{prompt}\n\n{search_note}"
@@ -141,6 +153,7 @@ class WebSearcherAgentTool:
             evidence_dir,
             "Now start the research navigating through the web using the tools given!",
             save_artifacts=save_artifacts,
+            **({"request_artifact_metadata": False} if self.automatic_artifacts else {}),
         )
         overrides = {
             "agent": {
@@ -193,6 +206,7 @@ class WebSearcherAgentTool:
             max_turns=effective_max_turns,
             system_prompt=_WEBSEARCHER_AGENT_SYSTEM_PROMPT,
             overrides=overrides,
+            **({"model_artifact_metadata": False} if self.automatic_artifacts else {}),
         )
         parent_task_session_id = current_session_id()
         subagent_session_id = create_subagent_session_id("websearcher", parent_root_session_id)
@@ -238,12 +252,24 @@ class WebSearcherAgentTool:
                 tool_counts.update(followup_result.tool_counts)
                 return (followup_result.output or "").strip()
 
-            output = reconcile_research_artifacts(
-                output,
-                evidence_dir=evidence_dir,
-                save_artifacts=bool(save_artifacts and getattr(self.config, "research_strict_artifact_manifest", True)),
-                run_followup=_run_followup,
-            )
+            if self.automatic_artifacts and save_artifacts:
+                from .research_results import append_collected_artifacts
+                output = append_collected_artifacts(output, evidence_dir)
+                if evidence_id:
+                    from .subagent_config import _json_from_research_output
+                    payload = _json_from_research_output(output)
+                    if payload is not None:
+                        payload["evidence_id"] = evidence_id
+                        if not self.config.exec_enabled:
+                            payload.pop("evidence_data_path", None)
+                        output = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            else:
+                output = reconcile_research_artifacts(
+                    output,
+                    evidence_dir=evidence_dir,
+                    save_artifacts=bool(save_artifacts and getattr(self.config, "research_strict_artifact_manifest", True)),
+                    run_followup=_run_followup,
+                )
             return append_research_tool_usage(output, tool_counts)
         finally:
             cleanup_research_artifacts(evidence_dir, save_artifacts=save_artifacts)
@@ -298,6 +324,45 @@ def get_websearcher_research_tool(
         "Parameters: Provide prompt as one detailed request or up to 3 detailed requests; set save_artifacts true only when the evidence folder must be preserved.\n"
         "Output: Returns the researcher's JSON result with worked status, failure reason when relevant, final review, and artifact folder path only when artifacts are preserved."
     )
+    if helper.automatic_artifacts:
+        from .research_results import CompleteResearchResults
+        helper.result_store = CompleteResearchResults(helper.config)
+        original = tool.on_invoke_tool
+
+        async def invoke(ctx, arguments):
+            from .research_results import _ACTIVE_RESULT
+            try:
+                reservation = helper.result_store.reserve()
+            except (OSError, RuntimeError):
+                return "ERROR: research result state is unavailable or corrupt; existing evidence was not reset."
+            if reservation is None:
+                return "ERROR: research result store is full; existing results and source files remain available. Start a new researcher tool instance before more research."
+            token = _ACTIVE_RESULT.set((helper.result_store, reservation))
+            try:
+                try:
+                    output = await original(ctx, arguments)
+                except Exception:
+                    output = "ERROR: research invocation failed; inspect any registered source evidence before retrying."
+                return helper.result_store.finish(reservation, output)
+            except BaseException:
+                try:
+                    helper.result_store.abort(reservation)
+                except BaseException:
+                    pass  # Cleanup cannot replace the original cancellation/interrupt.
+                raise
+            finally:
+                _ACTIVE_RESULT.reset(token)
+
+        tool.on_invoke_tool = invoke
+        tool.description += (
+            "\nAutomatic artifact mode: save_artifacts=true retains source files remaining after research, including unassessed material; "
+            "the runtime supplies their provenance inventory. It does not assert relevance. Large complete results "
+            "return a result_id and content-bound cursor for read_websearcher_result; use read_websearcher_artifact "
+            "to inspect retained source evidence. Failed research is retryable."
+            " Without exec, source handles replace absolute temporary folder paths."
+        )
+        from .tool_call_policy import reuse_tool_results
+        reuse_tool_results(tool, False)
     return tool
 
 
