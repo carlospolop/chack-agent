@@ -39,6 +39,7 @@ class ToolsConfig:
     serpapi_web_max_results: int = 6
     open_research_max_results: int = 10
     open_research_fetch_url_text_enabled: bool = False
+    open_research_github_main_content_enabled: bool = False
     open_research_web_archive_enabled: bool = False
     open_research_gdelt_enabled: bool = False
     open_research_federal_register_enabled: bool = False

@@ -204,9 +204,16 @@ def _html_to_page_text(html_text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _page_text(raw: str, content_type: str) -> tuple[str, bool]:
+def _page_text(raw: str, content_type: str, source_url: str = "") -> tuple[str, bool]:
     """Saved text for a fetched body, and whether the body was HTML."""
     if "html" in content_type or "<html" in raw[:500].lower():
+        # Do not further reinterpret JSON/plain text that the legacy HTML sniff
+        # happened to recognize (for example a quoted HTML document).
+        if (source_url and "html" in content_type and "json" not in content_type
+                and raw.lstrip()[:1] not in {"{", "[", '"'}):
+            from .github_page_text import github_main_html
+
+            raw = github_main_html(raw, source_url)
         return _html_to_page_text(raw), True
     stripped = raw.lstrip()
     if "json" in content_type or stripped[:1] in {"{", "["}:
@@ -421,12 +428,15 @@ class OpenResearchTool:
                 return "ERROR: fetched URL exceeded the response-size limit"
         if hasattr(response, "close"):
             response.close()
-        text, is_html = _page_text(raw, content_type)
+        final_url = str(response.url or url)
+        if getattr(self.config, "open_research_github_main_content_enabled", False):
+            text, is_html = _page_text(raw, content_type, source_url=final_url)
+        else:
+            text, is_html = _page_text(raw, content_type)
         if len(text.strip()) < 40:
             return f"ERROR: fetched URL did not contain enough extractable text. {FETCH_PERMANENT_NOTE}"
         host = urlparse(str(response.url or url)).netloc or "page"
         raw_ext = "html" if is_html else "txt"
-        final_url = str(response.url or url)
         if not _is_public_https_url(final_url):
             return "ERROR: fetched URL resolved to a non-public destination"
         raw_path, text_path = _write_text_artifacts(
