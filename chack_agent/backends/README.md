@@ -11,7 +11,7 @@
 | `gateway` | `gateway_responses_backend.py` | Responses API of a custom LLM gateway; the full local transcript is resent each run because gateways rebuild chained responses lossily | In-process and MCP tools with SDK guardrails |
 | `codex` | `codex_backend.py` | Codex CLI thread resume; eligible no-tool GPT-5.6+ runs may use direct Responses transport and fall back to the CLI | Codex native tools plus non-duplicate Chack tools over MCP |
 | `claude` | `claude_code_backend.py` | Claude Code CLI session resume | Claude native tools plus non-duplicate Chack tools over MCP |
-| `gemini` | `gemini_cli_backend.py` | Gemini CLI session resume | Chack tools over MCP; the generated settings turn Gemini's native built-ins off |
+| `gemini` | `gemini_cli_backend.py` | Gemini CLI session resume | Chack tools over MCP; direct Google native search or bounded gateway search/fetch fallback |
 | `kimi` | `code_cli_backend.py` | Kimi Code CLI print-mode JSONL and session resume | Chack tools over MCP; native host tools off |
 | `qwen` | `code_cli_backend.py` | Qwen Code CLI print-mode JSONL and session resume | Chack tools over MCP; native host tools off |
 | `copilot` | `copilot_cli_backend.py` | GitHub Copilot CLI session resume | Copilot native tools plus Chack tools over MCP |
@@ -23,6 +23,8 @@ LangGraph summarizes older turns when its configured message or token threshold 
 Provider aliases and credentials are resolved before this router runs. A configured OpenRouter route can redirect an otherwise CLI-oriented model through an API transport.
 
 [`../llm_gateway.py`](../llm_gateway.py) resolves OpenRouter and custom gateway routes. On a custom gateway route, Codex gets a `responses` model provider in its generated `config.toml` (key and headers passed by environment, native web search and Daybreak off) and Claude Code gets `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` with every model family mapped to gateway names and `WebSearch` disallowed. The Gemini CLI runs on the gateway's Gemini API when it serves one (LiteLLM at its root for every model, other gateways at `LLM_GATEWAY_GEMINI_BASE_URL`), through a per-run local relay ([`gemini_gateway_relay.py`](gemini_gateway_relay.py)) that sends streaming calls as `:generateContent` so the gateway reports their token usage; otherwise Gemini, like Copilot and OpenAI routes, moves to the `gateway` Responses runtime with a warning. The key's model list is read once per hour, and a failed refresh keeps the last list read; unavailable explicit models fail early, while built-in role aliases the key cannot use fall back to the primary model.
+
+Direct Google routes retain Gemini's native Google grounding. A Gemini-compatible gateway endpoint does not establish grounding support, so those routes receive the canonical bounded Chack `web_search`/`web_fetch` tools through the same MCP server. Existing configured tools keep their handlers; duplicate fallback names are omitted. If an administrator manager cannot serialize, a paired transport retains serializable handlers and reconstructs management tools; an unserializable custom handler fails explicitly. `tools.native_web_search_enabled: false` disables automatic web tools, and `tools.keyless_web_search_enabled: false` suppresses Exa fallback. Route selection preserves the configured model and run limits.
 
 ## Shared contracts
 
