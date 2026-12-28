@@ -825,6 +825,9 @@ class AgentsToolset:
                 self_critique_rounds=self.self_critique_rounds,
             )
             tools.append(get_websearcher_research_tool(websearcher_helper))
+            if websearcher_helper.automatic_artifacts:
+                from .research_results import get_research_result_tools
+                tools.extend(get_research_result_tools(websearcher_helper.result_store))
 
         if self.config.cli_enabled:
             cli_helper = CliResearchAgentTool(

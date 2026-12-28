@@ -537,6 +537,11 @@ def aggregate_tool_call_counts(responses: list[dict[str, Any]]) -> dict[str, int
     return dict(sorted((name, int(count)) for name, count in total.items() if int(count) > 0))
 
 
+_MODEL_ARTIFACT_METADATA_RULES = """- When artifacts are preserved and the configured schema includes `key_artifacts`, your final `key_artifacts` must account for every useful file left in the evidence directory, using filenames relative to `evidence_data_path` rather than full paths. If a file was downloaded/generated but was not actually useful, delete it with `delete_research_artifact` before finalizing instead of leaving it unlisted. For each retained file, include source_url/provenance and a 100-300 character description explaining what evidence the file contains and how you used it.
+- Your final JSON must include evidence directory/artifact metadata only when the configured schema asks for those fields. If artifacts are temporary for this run, do not spend output on file paths, source URLs, or artifact descriptions.
+"""
+
+
 OBJECTIVE_EVIDENCE_RULES = """### OBJECTIVITY AND EVIDENCE RULES
 - Stay strictly objective and use critical thinking. Do not dismiss, down-rank, or ignore a lead because it feels unlikely, socially abnormal, counterintuitive, fringe, embarrassing, or "impossible".
 - Give every relevant claim a chance until the evidence shows otherwise. Treat common sense and social normality as hypotheses, not filters.
@@ -546,9 +551,7 @@ OBJECTIVE_EVIDENCE_RULES = """### OBJECTIVITY AND EVIDENCE RULES
 - Use the `CHACK_RESEARCH_DATA_DIR` environment variable as the root evidence directory when it is available. Keep downloaded or generated artifacts there, organized in subdirectories if useful.
 - Use the artifact list/read/grep tools to inspect saved evidence before concluding.
 - If you use command execution or another non-artifact-aware method to create/download a file, call `register_research_artifact` for each useful file with its source URL/provenance so the manifest can be audited.
-- When artifacts are preserved and the configured schema includes `key_artifacts`, your final `key_artifacts` must account for every useful file left in the evidence directory, using filenames relative to `evidence_data_path` rather than full paths. If a file was downloaded/generated but was not actually useful, delete it with `delete_research_artifact` before finalizing instead of leaving it unlisted. For each retained file, include source_url/provenance and a 100-300 character description explaining what evidence the file contains and how you used it.
-- Your final JSON must include evidence directory/artifact metadata only when the configured schema asks for those fields. If artifacts are temporary for this run, do not spend output on file paths, source URLs, or artifact descriptions.
-- You have access to several tools, use all them as much as you need to find all the useful data. Even if they don't look useful for something give them a chance and see if you find unexpected data in unexpected places.
+""" + _MODEL_ARTIFACT_METADATA_RULES + """- You have access to several tools, use all them as much as you need to find all the useful data. Even if they don't look useful for something give them a chance and see if you find unexpected data in unexpected places.
 """
 
 
@@ -1176,6 +1179,7 @@ def build_subagent_config(
     max_turns: int,
     system_prompt: str,
     overrides: Mapping[str, Any] | None = None,
+    model_artifact_metadata: bool = True,
 ) -> ChackConfig:
     from chack_agent import (
         AgentConfig,
@@ -1201,6 +1205,8 @@ def build_subagent_config(
     prompt = str(overrides.get("system_prompt") or system_prompt).strip() or system_prompt
     if "### RESEARCHER SPECIALIZATION" not in prompt:
         prompt = researcher_system_prompt(prompt)
+    if not model_artifact_metadata:
+        prompt = prompt.replace(_MODEL_ARTIFACT_METADATA_RULES, "")
 
     model_overrides = overrides.get("model") or {}
     provider = str(model_overrides.get("provider") or model_provider or "").strip()
@@ -1317,7 +1323,7 @@ def build_subagent_config(
     include_knowledge_read = knowledge_enabled and bool(knowledge_base) and knowledge_mode in {"read", "read_write"}
     include_knowledge = knowledge_enabled and knowledge_mode in {"write", "read_write"}
     default_output_schema = researcher_output_schema(
-        preserve_artifacts=preserve_artifacts,
+        preserve_artifacts=preserve_artifacts and model_artifact_metadata,
         include_knowledge=include_knowledge,
     )
     if include_knowledge_read:
