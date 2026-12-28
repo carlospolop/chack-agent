@@ -44,6 +44,7 @@ from chack_agent.budget_warning_state import budget_status_from_env, inject_budg
 from chack_agent.thinking_effort import normalize_thinking_effort
 from .tool_process_log import write_calls_to_file
 from .tool_payloads import (
+    MixedToolOverrides,
     MCP_INPUT_SCHEMA_ATTRIBUTE,
     CHACK_ALLOWED_TOOLS_JSON_PATH_ENV,
     CHACK_TOOLS_APPEND_B64_ENV,
@@ -457,6 +458,14 @@ def _load_toolset() -> list[Any]:
         )
     override_tools = deserialize_tools_payload(serialized_tools_override_b64)
     append_tools = deserialize_tools_payload(serialized_tools_append_b64)
+    mixed_override = len(override_tools) == 1 and isinstance(override_tools[0], MixedToolOverrides)
+    if mixed_override:
+        envelope = override_tools[0]
+        if not isinstance(envelope.ordered_names, list) or not all(isinstance(name, str) for name in envelope.ordered_names):
+            raise RuntimeError("Mixed tool override names must be a string array")
+        if not isinstance(envelope.serialized_tools, list):
+            raise RuntimeError("Mixed tool override handlers must be a list")
+        override_names, override_tools = envelope.ordered_names, envelope.serialized_tools
 
     toolset = AgentsToolset(
         _mcp_tools_config(tools_cfg_data),
@@ -509,7 +518,7 @@ def _load_toolset() -> list[Any]:
                 for item in parsed_allowed
                 if str(item).strip()
             }
-    if str(serialized_tools_override_b64 or "").strip():
+    if str(serialized_tools_override_b64 or "").strip() and not mixed_override:
         tools = list(override_tools)
     elif override_names:
         helper = getattr(toolset, "_researcher_administrator_helper", None)
@@ -540,6 +549,12 @@ def _load_toolset() -> list[Any]:
             str(getattr(tool, "name", "") or "").strip(): tool
             for tool in reconstructed
         }
+        # Mixed transports preserve caller handlers even when another tool
+        # requires manager reconstruction. Never infer a handler from its name.
+        serialized_by_name = {}
+        for tool in override_tools:
+            serialized_by_name.setdefault(str(getattr(tool, "name", "") or "").strip(), tool)
+        reconstructed_by_name.update(serialized_by_name)
         missing = [
             name for name in override_names if name not in reconstructed_by_name
         ]

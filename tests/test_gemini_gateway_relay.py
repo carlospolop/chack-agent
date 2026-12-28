@@ -1667,6 +1667,30 @@ def test_markup_is_not_converted_for_a_request_without_tools(gateway):
     assert _relayed_parts(gateway, text, request=b'{"contents": []}') == [{"text": text}]
 
 
+def test_google_grounding_does_not_declare_function_tools_or_execute_text_markup(gateway):
+    text = _dsml(("web_search", [("query", "true", "public source")]))
+    request = json.dumps({"contents": [{"role": "user", "parts": [{"text": "public source"}]}],
+                          "tools": [{"googleSearch": {}}]}).encode()
+    assert _relayed_parts(gateway, text, request=request) == [{"text": text}]
+
+
+def test_real_google_grounding_metadata_and_usage_pass_through_the_relay(gateway):
+    base_url, seen, answers = gateway
+    grounding = {"webSearchQueries": ["public source"],
+                 "groundingChunks": [{"web": {"uri": "https://vendor.example/source", "title": "Primary source"}}]}
+    answer = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Source-backed answer"}]},
+                               "groundingMetadata": grounding}],
+              "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 30, "totalTokenCount": 150}}
+    answers["generateContent"] = (200, json.dumps(answer).encode())
+    request = json.dumps({"contents": [], "tools": [{"googleSearch": {}}]}).encode()
+    with GeminiGatewayRelay(base_url) as relay:
+        status, _, body = _post(f"{relay.base_url}/v1beta/models/gemini-3-flash:generateContent", request)
+        usage = relay.take_usage()
+    assert status == 200 and json.loads(body)["candidates"][0]["groundingMetadata"] == grounding
+    assert seen[0]["body"] == request and "gemini-3-flash:generateContent" in seen[0]["path"]
+    assert usage[0]["input_tokens"] == 120 and usage[0]["output_tokens"] == 30
+
+
 def test_an_unprefixed_name_matching_two_declared_tools_stays_text(gateway):
     request = json.loads(TOOLS_REQUEST)
     request["tools"][0]["functionDeclarations"].append(

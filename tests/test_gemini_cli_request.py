@@ -31,7 +31,8 @@ pytestmark = pytest.mark.skipif(_GEMINI is None, reason="Gemini CLI not installe
 
 
 def _capture_first_request(
-    tmp_path, monkeypatch, prompt="Run printf alpha", run_backend=False, tools_append=None, tools_override=None, **tools
+    tmp_path, monkeypatch, prompt="Run printf alpha", run_backend=False, tools_append=None, tools_override=None,
+    gateway=False, **tools
 ) -> dict:
     requests: list[dict] = []
 
@@ -56,6 +57,16 @@ def _capture_first_request(
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
+        from chack_agent.backends import gemini_cli_backend
+        from chack_agent.llm_gateway import GatewayRoute
+        route = GatewayRoute(kind="litellm", model_name="bakkt/deepseek-v4.1-flash", api_key="test-key",
+                             base_url=f"http://127.0.0.1:{server.server_address[1]}/v1", anthropic_base_url="",
+                             gemini_base_url=f"http://127.0.0.1:{server.server_address[1]}") if gateway else None
+        monkeypatch.setattr(gemini_cli_backend, "get_gateway_route", lambda _config: route)
+        if route is not None:
+            monkeypatch.setenv("LLM_GATEWAY_BASE_URL", route.base_url)
+            monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
+            monkeypatch.setenv("LLM_GATEWAY_TYPE", "litellm")
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
         monkeypatch.setenv("CHACK_GEMINI_HOME", str(tmp_path / "gemini-homes"))
         monkeypatch.setenv("GEMINI_CLI_PATH", _GEMINI)
@@ -132,6 +143,47 @@ def test_web_search_can_be_turned_off(tmp_path, monkeypatch):
 
     assert "google_web_search" not in tools
     assert "mcp_chack_tools_exec" in tools
+
+
+@pytest.mark.parametrize("options,expected", [({}, True), ({"native_web_search_enabled": False}, False),
+                                            ({"keyless_web_search_enabled": False}, False)])
+def test_custom_gateway_offers_functional_fallback_instead_of_native_google(tmp_path, monkeypatch, options, expected):
+    request = _capture_first_request(tmp_path, monkeypatch, gateway=True, **options)
+    tools = _tool_names(request)
+    assert "google_web_search" not in tools and "web_fetch" not in tools
+    fallback = {"mcp_chack_tools_web_search", "mcp_chack_tools_web_fetch"}
+    assert tools & fallback == (fallback if expected else set())
+    assert "mcp_chack_tools_exec" in tools
+    assert not tools & {"run_shell_command", "read_file", "write_file", "activate_skill", "invoke_agent"}
+
+
+def test_gateway_research_tools_are_not_duplicated_when_search_is_already_configured(tmp_path, monkeypatch):
+    request = _capture_first_request(tmp_path, monkeypatch, gateway=True, websearcher_enabled=True)
+    names = [declaration["name"] for group in request.get("tools") or []
+             for declaration in group.get("functionDeclarations") or []]
+    assert names.count("mcp_chack_tools_web_search") == 1
+    assert names.count("mcp_chack_tools_web_fetch") == 1
+    assert "mcp_chack_tools_websearcher_research" in names
+    assert "google_web_search" not in names
+
+
+def test_gateway_administrator_name_reconstruction_keeps_the_web_fallback(tmp_path, monkeypatch):
+    from agents import function_tool
+    lock = threading.Lock()
+
+    @function_tool(name_override="start_researchers_async")
+    def manager(prompt: str) -> str:
+        """Represent an administrator manager with process-local state."""
+        with lock:
+            return prompt
+
+    request = _capture_first_request(tmp_path, monkeypatch, gateway=True, tools_override=[manager],
+                                     researcher_administrator_enabled=True,
+                                     researcher_administrator_researchers=["websearcher"], websearcher_enabled=True)
+    names = _tool_names(request)
+    assert {"mcp_chack_tools_start_researchers_async", "mcp_chack_tools_web_search",
+            "mcp_chack_tools_web_fetch"}.issubset(names)
+    assert "google_web_search" not in names
 
 def test_a_gateway_run_counts_the_tokens_of_unstreamed_answers(tmp_path, monkeypatch):
     # Like LiteLLM for a model that is not Gemini: streamed answers carry no

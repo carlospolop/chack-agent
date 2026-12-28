@@ -44,9 +44,11 @@ from .cli_process import END_OF_OUTPUT, CliLineReader, apply_pinned_exec_cwd, cl
 from .final_answer import FINAL_ANSWER_PROMPT, FINAL_ANSWER_TURNS
 from .gemini_gateway_relay import GeminiGatewayRelay
 from .prompt_cache import split_prompt_cache_breakpoint
+from .web_search_fallback import keyless_web_search_enabled
 from .tool_process_log import TOOL_PROCESS_LOG_ENV, ToolProcessCallLog, call_logging_requested
 from .playwright_mcp import playwright_mcp_is_available, playwright_mcp_server_config
 from .tool_payloads import (
+    MixedToolOverrides,
     configured_mcp_env_names,
     CHACK_TOOLS_APPEND_B64_ENV,
     CHACK_TOOLS_OVERRIDE_B64_ENV,
@@ -128,7 +130,6 @@ _GEMINI_CLI_DENYLIST_TOOLS = {
     "replace",
     "google_web_search",
     "write_todos",
-    "web_fetch",
     "read_many_files",
     "save_memory",
     "get_internal_docs",
@@ -994,8 +995,12 @@ class GeminiCliExecutor:
             self._set_env_or_file(env, key, value, path_key=path_key, prefix=prefix)
         if getattr(self, "_serialized_tools_override_names_json", ""):
             env[CHACK_TOOLS_OVERRIDE_NAMES_JSON_ENV] = self._serialized_tools_override_names_json
+        else:
+            env.pop(CHACK_TOOLS_OVERRIDE_NAMES_JSON_ENV, None)
         if getattr(self, "_serialized_tools_append_names_json", ""):
             env[CHACK_TOOLS_APPEND_NAMES_JSON_ENV] = self._serialized_tools_append_names_json
+        else:
+            env.pop(CHACK_TOOLS_APPEND_NAMES_JSON_ENV, None)
         env["CHACK_MODEL_PROVIDER"] = self._model_provider
         env["CHACK_DEFAULT_MODEL"] = self._default_model
         env["CHACK_SOCIAL_NETWORK_MODEL"] = self._social_network_model
@@ -1141,7 +1146,10 @@ class GeminiCliExecutor:
         tools = ["mcp_chack_tools_*"]
         if self._playwright_mcp_enabled():
             tools.append("mcp_playwright_*")
-        if cfg.get("native_web_search_enabled", True):
+        # A custom Gemini-compatible API does not establish support for Google's
+        # server-side grounding. The relay pins utility calls to the selected
+        # model too, so another model cannot execute Gemini's native search.
+        if cfg.get("native_web_search_enabled", True) and not self._gemini_base_url:
             tools.append("google_web_search")
         return tools
 
@@ -1475,22 +1483,28 @@ def build_executor(
             )
         return toolset_kwargs
 
+    fallback_tools = []
+    if gateway_route is not None and keyless_web_search_enabled(config):
+        from chack_tools.exa_web_search import get_web_search_tools
+        fallback_tools = get_web_search_tools()
+
+    def _missing_fallback(items):
+        existing = set(_extract_tool_names(items))
+        return [tool for tool in fallback_tools if str(getattr(tool, "name", "")) not in existing]
+
     if tools_override is not None:
+        tools_override = [*tools_override, *_missing_fallback(tools_override)]
         allowed_tool_names = _extract_tool_names(list(tools_override))
-    elif tools_append:
-        base_toolset = AgentsToolset(
-            config.tools,
-            **_build_toolset_kwargs(),
-        )
-        allowed_tool_names = _extract_tool_names(
-            list(base_toolset.tools) + list(tools_append)
-        )
     else:
         base_toolset = AgentsToolset(
             config.tools,
             **_build_toolset_kwargs(),
         )
-        allowed_tool_names = _extract_tool_names(list(base_toolset.tools))
+        configured_tools = [*base_toolset.tools, *(tools_append or [])]
+        missing = _missing_fallback(configured_tools)
+        if missing:
+            tools_append = [*(tools_append or []), *missing]
+        allowed_tool_names = _extract_tool_names([*configured_tools, *missing])
 
     require_task_steps_manager_init_first = bool(
         getattr(config.agent, "require_task_steps_manager_init_first", True)
@@ -1525,7 +1539,20 @@ def build_executor(
         }
         if not (set(override_names) & management_names):
             raise
-        serialized_tools_override_names_json = json.dumps(override_names, ensure_ascii=False)
+        # A manager's process-local state must not discard other handlers.
+        # Preserve every independently serializable tool; only management
+        # names retain the existing reconstruction contract.
+        serializable = []
+        for tool in tools_override:
+            try:
+                serialize_tools_payload([tool])
+            except Exception as tool_error:
+                if str(getattr(tool, "name", "")) not in management_names:
+                    raise RuntimeError(f"Cannot serialize configured tool {getattr(tool, 'name', '')}; "
+                                       "only administrator management tools support name reconstruction") from tool_error
+            else:
+                serializable.append(tool)
+        serialized_tools_override_b64 = serialize_tools_payload([MixedToolOverrides(override_names, serializable)])
         _LOGGER.info("Using MCP name-based reconstruction for researcher administrator tools: %s", type(exc).__name__)
     serialized_tools_append_b64 = serialize_tools_payload(tools_append)
 

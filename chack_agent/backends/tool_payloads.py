@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -23,6 +24,14 @@ MCP_INPUT_SCHEMA_ATTRIBUTE = "chack_preserve_mcp_input_schema"
 # give shell commands the caller's environment instead of the import roots
 # added for the MCP server.
 CHACK_CALLER_PYTHONPATH_JSON_ENV = "CHACK_CALLER_PYTHONPATH_JSON"
+
+
+@dataclass
+class MixedToolOverrides:
+    """Host-authored paired transport for real handlers and reconstructed managers."""
+
+    ordered_names: list[str]
+    serialized_tools: list[Any]
 
 
 def augment_subprocess_pythonpath(env: dict[str, str]) -> None:
