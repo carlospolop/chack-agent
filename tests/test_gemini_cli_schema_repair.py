@@ -207,6 +207,24 @@ def test_valid_answer_is_not_repaired(fake_gemini):
     assert len(fake_gemini.calls) == 1
 
 
+@pytest.mark.parametrize("failure", ["backend_policy_refusal", "connection reset by peer"])
+def test_failed_repair_of_empty_answer_exposes_cause_and_retains_steps_and_usage(fake_gemini, failure):
+    failed = _run("", tool_id="repair-tool", input_tokens=7, output_tokens=1)
+    failed["exit"] = 1
+    failed["stderr"] = [failure]
+    fake_gemini.script([_run("", input_tokens=100, output_tokens=10), failed])
+
+    result = _executor().invoke({"input": "Assess the service."})
+
+    assert result["output"].startswith("ERROR: Gemini exec failed (exit=1)")
+    assert failure in result["output"]
+    assert len(fake_gemini.calls) == 2
+    assert [step[0].tool_input["tool_id"] for step in result["intermediate_steps"]] == ["t1", "repair-tool"]
+    usage = [row["usage"] for row in result["raw_result"].raw_responses if "usage" in row]
+    assert sum(row["input_tokens"] for row in usage) == 107
+    assert sum(row["output_tokens"] for row in usage) == 11
+
+
 _STEP = {
     "type": "object",
     "properties": {"code": {"type": "string"}, "flow_title": {"type": "string"}, "branch_id": {"type": "string"}},

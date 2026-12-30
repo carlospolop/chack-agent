@@ -721,7 +721,7 @@ def repair_schema_output(
     raw_responses = list(getattr(raw, "raw_responses", None) or [])
     if is_backend_error_output(repaired):
         _LOGGER.warning("%s schema repair turn failed", label)
-        return output, list(steps or []), raw_responses
+        return repaired, list(steps or []), raw_responses
     restored = _restore_dropped_lists(output, repaired, schema, name=name, strict=strict, label=label)
     if restored is not None:
         return restored, list(steps or []), raw_responses
