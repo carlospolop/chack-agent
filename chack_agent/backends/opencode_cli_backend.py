@@ -895,7 +895,7 @@ class OpencodeCliExecutor:
                         steps,
                         _RawResult(raw_responses=raw_responses),
                     )
-                line = reader.next_line()
+                line = reader.next_line(process=process)
                 if line is None:
                     continue
                 if line is END_OF_OUTPUT:
@@ -952,6 +952,8 @@ class OpencodeCliExecutor:
             except Exception:
                 pass
         return_code = process.wait()
+        if return_code != 0:
+            _terminate_process_tree(process)
         if step_texts and not answer_texts:
             answer_texts = step_texts
 

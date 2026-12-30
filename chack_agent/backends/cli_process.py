@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import os
 import queue
+import signal
+import subprocess
 import threading
-from typing import IO, Optional
+import time
+from typing import Any, IO, Optional
 
 
 # Without an explicit timeout, a CLI run gets the agent's own runtime budget
@@ -32,6 +35,119 @@ END_OF_OUTPUT = object()
 # agent CLI first: one run fails and can be retried. Processes the CLI starts
 # afterwards (MCP servers, tool commands) inherit the score.
 CLI_OOM_SCORE_ADJ = 500
+
+
+def pid_is_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "posix" and os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
+                state = handle.read().rsplit(") ", 1)[1][0]
+            return state not in {"Z", "X"}
+        except FileNotFoundError:
+            return False
+        except (OSError, IndexError):
+            pass
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (OSError, ValueError):
+        return True  # unknown: never claim verified cancellation
+
+
+def descendant_pids(pid: int) -> list[int]:
+    found: list[int] = []
+    stack = [int(pid)]
+    while stack:
+        current = stack.pop()
+        try:
+            proc = subprocess.run(
+                ["pgrep", "-P", str(current)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                check=False,
+                timeout=1,
+            )
+        except Exception:
+            continue
+        children = []
+        for raw in str(proc.stdout or "").splitlines():
+            try:
+                child = int(raw.strip())
+            except Exception:
+                continue
+            children.append(child)
+        found.extend(children)
+        stack.extend(children)
+    return found
+
+
+def terminate_process_tree(process: subprocess.Popen[Any]) -> None:
+    """Stop a CLI launched with ``start_new_session=True`` and its owned tools.
+
+    Capture descendants before signalling, including tools in separate sessions.
+    Also signal the CLI's process group: an OOM-killed parent has already lost
+    its parent/child links, while its MCP/browser children still own that group.
+    Never signal the coordinator's own process group.
+    """
+    if os.name == "nt":  # pragma: no cover - exercised on Windows
+        try:
+            subprocess.run(["taskkill", "/PID", str(int(process.pid)), "/T", "/F"],
+                           check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            try:
+                process.kill()
+            except Exception:
+                pass
+        return
+    root = int(process.pid)
+    pids = list(reversed(descendant_pids(root))) + [root]
+    # All native CLI launchers create a new session. Check a live parent's
+    # group as well so this helper cannot kill an embedding caller's group.
+    owned_group = root > 0 and root != os.getpgrp()
+    try:
+        owned_group = owned_group and os.getpgid(root) == root
+    except ProcessLookupError:
+        pass  # the session can outlive its leader
+    except OSError:
+        owned_group = False
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if owned_group:
+            try:
+                os.killpg(root, sig)
+            except OSError:
+                pass
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                if pid == root:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            # Reap our direct child; zombies are not retained working memory.
+            process.poll()
+            alive = any(pid_is_running(pid) for pid in pids)
+            if owned_group:
+                try:
+                    os.killpg(root, 0)
+                    alive = True
+                except ProcessLookupError:
+                    pass
+                except OSError:
+                    alive = True  # unknown; still attempt the bounded escalation
+            if not alive:
+                return
+            time.sleep(0.05)
 
 
 def prefer_oom_kill(pid: int) -> None:
@@ -146,9 +262,13 @@ class CliLineReader:
         finally:
             self._lines.put(END_OF_OUTPUT)
 
-    def next_line(self, timeout: float = CLI_POLL_SECONDS) -> object:
+    def next_line(
+        self, timeout: float = CLI_POLL_SECONDS, *, process: Optional[subprocess.Popen[Any]] = None,
+    ) -> object:
         """The next line, ``None`` when none came within ``timeout``, or ``END_OF_OUTPUT``."""
         try:
             return self._lines.get(timeout=timeout)
         except queue.Empty:
+            if process is not None and process.poll() is not None:
+                terminate_process_tree(process)
             return None

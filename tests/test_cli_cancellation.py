@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -16,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from chack_agent.backends import copilot_cli_backend, gemini_cli_backend
+from chack_agent.backends import claude_code_backend, copilot_cli_backend, gemini_cli_backend, opencode_cli_backend
 from chack_agent.config import (
     AgentConfig,
     ChackConfig,
@@ -53,7 +55,12 @@ RUN_JOIN_SECONDS = 20
 # CLI does while the model works on its next answer.
 FAKE_CLI = r'''#!{python}
 import json, os, subprocess, sys, time, urllib.request
+if "--help" in sys.argv:
+    print("--effort low medium high max")
+    sys.exit(0)
 state = {state!r}
+with open(os.path.join(state, "cli.pid"), "w") as handle:
+    handle.write(str(os.getpid()))
 base = os.environ.get("GOOGLE_GEMINI_BASE_URL", "")
 if base:
     request = urllib.request.Request(
@@ -65,12 +72,16 @@ if base:
     urllib.request.urlopen(request, timeout=10).read()
 print(json.dumps({{"type": "init", "session_id": "fake-session"}}), flush=True)
 print(json.dumps({{"type": "message", "role": "assistant", "content": "working on it"}}), flush=True)
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
-with open(os.path.join(state, "child.pid"), "w") as handle:
-    handle.write(str(child.pid))
+child_code = ("import os,signal,time,pathlib; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+              "pathlib.Path(" + repr(os.path.join(state, "child.pid")) + ").write_text(str(os.getpid())); time.sleep(300)")
+child = subprocess.Popen([sys.executable, "-c", child_code])
+while not os.path.exists(os.path.join(state, "child.pid")):
+    time.sleep(0.01)
 with open(os.path.join(state, "ready"), "w") as handle:
     handle.write("1")
-time.sleep(300)
+while not os.path.exists(os.path.join(state, "crash")):
+    time.sleep(0.01)
+os._exit(137)
 '''
 
 
@@ -84,7 +95,12 @@ def _alive(pid: int) -> bool:
         waited, _status = os.waitpid(pid, os.WNOHANG)
         return waited == 0
     except ChildProcessError:
-        return False
+        # A reparented child is not ours to wait for; it can still be running.
+        if os.name == "posix":
+            state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="],
+                                   capture_output=True, text=True, check=False).stdout.strip()
+            return bool(state and not state.startswith("Z"))
+        return True
 
 
 def _wait_for(path, seconds: float = RUN_JOIN_SECONDS) -> bool:
@@ -103,7 +119,19 @@ def fake_cli(tmp_path):
     script = tmp_path / "fake-cli"
     script.write_text(FAKE_CLI.format(python=sys.executable, state=str(state), model=GATEWAY_MODEL))
     script.chmod(0o755)
-    return script, state
+    try:
+        yield script, state
+    finally:
+        # A failed cancellation assertion must not leave the fake tool running.
+        for name in ("child.pid", "cli.pid"):
+            path = state / name
+            if path.exists():
+                pid = int(path.read_text())
+                if _alive(pid):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 @pytest.fixture
@@ -218,6 +246,7 @@ def test_a_cancelled_gemini_gateway_run_stops_and_counts_the_calls_it_made(
     thread, box = _start_run(lambda: executor._run_gemini("Prove it."), event)
     assert _wait_for(state / "ready"), "the fake Gemini CLI never got its answer"
     child_pid = int((state / "child.pid").read_text())
+    assert _alive(child_pid)
     request_cancel(event)
     thread.join(RUN_JOIN_SECONDS)
 
@@ -239,6 +268,7 @@ def test_a_cancelled_copilot_run_stops_and_kills_its_processes(cli_env, monkeypa
     thread, box = _start_run(lambda: executor._run_copilot("Prove it."), event)
     assert _wait_for(state / "ready"), "the fake Copilot CLI never started"
     child_pid = int((state / "child.pid").read_text())
+    assert _alive(child_pid)
     request_cancel(event)
     thread.join(RUN_JOIN_SECONDS)
 
@@ -322,3 +352,40 @@ def test_an_explicit_cli_timeout_still_wins_over_the_runtime_budget(cli_env, mon
         run()
 
     assert any("timeout_seconds=600" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("backend", ["gemini", "copilot", "claude", "opencode"])
+def test_cli_crash_stops_orphaned_tools_without_waiting_for_budget(
+    cli_env, monkeypatch, fake_cli, gateway, backend
+):
+    script, state = fake_cli
+    if backend == "gemini":
+        executor = _gemini_executor(monkeypatch, script, gateway)
+        run = lambda: executor._run_gemini("Prove it.")
+    elif backend == "copilot":
+        executor = _copilot_executor(monkeypatch, script)
+        run = lambda: executor._run_copilot("Prove it.")
+    else:
+        monkeypatch.setenv(backend.upper() + "_CLI_PATH", str(script))
+        module = claude_code_backend if backend == "claude" else opencode_cli_backend
+        cfg = _config(backend, "claude-sonnet-5-5")
+        cfg.credentials.anthropic_api_key = "fake-key"
+        cfg.model.api_key_type = "anthropic"
+        executor = module.build_executor(cfg, system_prompt="system", max_turns=2,
+                                         memory_max_messages=10, memory_reset_to_messages=5)
+        run = lambda: getattr(executor, "_run_" + backend)("Prove it.")
+    thread, box = _start_run(run, threading.Event())
+    assert _wait_for(state / "ready")
+    child_pid = int((state / "child.pid").read_text())
+    assert _alive(child_pid)
+    (state / "crash").touch()
+    thread.join(10)
+    try:
+        assert not thread.is_alive(), "a dead CLI's tool kept the run and its memory alive"
+        assert "error" not in box, box.get("error")
+        assert "137" in box["result"][0]
+        assert not _alive(child_pid)
+    finally:
+        if _alive(child_pid):
+            os.kill(child_pid, signal.SIGKILL)
+        thread.join(5)

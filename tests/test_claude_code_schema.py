@@ -419,7 +419,7 @@ def test_claude_nonzero_exit_with_result_event_is_still_failure(monkeypatch, tmp
             self.stdout = io.StringIO(events)
 
         def poll(self):
-            return 1 if self.stdout.tell() >= len(events) else None
+            return 1 if self.stdout.closed or self.stdout.tell() >= len(events) else None
 
         def wait(self):
             return 1

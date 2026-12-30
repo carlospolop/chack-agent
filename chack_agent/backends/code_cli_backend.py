@@ -581,7 +581,7 @@ class CodeCliExecutor:
                 if isinstance(error_line, str) and error_line.strip():
                     stderr.append(error_line.strip())
                     stderr = stderr[-20:]
-                line = reader.next_line()
+                line = reader.next_line(process=process)
                 if line is None:
                     continue
                 if line is END_OF_OUTPUT:
@@ -601,6 +601,8 @@ class CodeCliExecutor:
                     terminal_result_at = time.monotonic()
                     qwen_terminal_usage = event.get("usage")
             code = process.wait()
+            if code != 0:
+                _terminate_process_tree(process)
             # stdout often closes before stderr has been pumped into its queue.
             # Drain it after exit so API and configuration errors remain visible.
             while True:
