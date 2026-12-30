@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "chack_agent" / "output_schema.py"
 SPEC = importlib.util.spec_from_file_location("output_schema_module", MODULE_PATH)
@@ -202,7 +204,8 @@ def test_without_a_schema_the_answer_is_left_alone():
     assert validate_schema_output("prose", "") == ("prose", "")
 
 
-def test_failed_repair_turn_keeps_the_first_answer_and_counts_its_usage():
+@pytest.mark.parametrize("first_answer", ["", "not json"])
+def test_failed_repair_turn_propagates_backend_failure_and_counts_its_usage(first_answer):
     turns = []
 
     def run_turn(prompt):
@@ -210,10 +213,10 @@ def test_failed_repair_turn_keeps_the_first_answer_and_counts_its_usage():
         return "ERROR: provider unavailable", [("step", None)], SimpleNamespace(raw_responses=[{"usage": {"input_tokens": 7}}])
 
     output, steps, raw = repair_schema_output(
-        "not json", schema=_FINDING_SCHEMA, strict=False, resumable=True, run_turn=run_turn
+        first_answer, schema=_FINDING_SCHEMA, strict=False, resumable=True, run_turn=run_turn
     )
 
-    assert output == "not json"
+    assert output == "ERROR: provider unavailable"
     assert len(turns) == 1
     assert steps == [("step", None)]
     assert raw == [{"usage": {"input_tokens": 7}}]
