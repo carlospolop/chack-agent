@@ -354,4 +354,17 @@ def _log_summary():
     _LOGGER.info("Model egress totals: %s", json.dumps(totals, separators=(",", ":")))
 
 
-atexit.register(_log_summary)
+def _shutdown_routers():
+    if os.getpid() != _SUMMARY_PID:
+        return
+    with _LOCK:
+        routers = list(_ROUTERS.values())
+    for router in routers:
+        try:
+            router.close()
+        except Exception:
+            _LOGGER.exception("Model egress listener shutdown failed")
+    _log_summary()
+
+
+atexit.register(_shutdown_routers)

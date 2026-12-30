@@ -490,3 +490,55 @@ def test_native_authentication_uses_original_route_while_model_traffic_uses_rela
         assert original_auth == [auth_host]
         assert len(connections) == 1 and b"api.vendor.test" in connections[0]
         assert [call[1] for call in calls] == [b"refresh_token=fake", b"model-payload"]
+
+
+@pytest.mark.parametrize("connection_state", ["tunnel", "partial_headers"])
+def test_process_exit_closes_cached_router_connections(connection_state):
+    """Exit callbacks must drain live router tasks before daemon threads are torn down."""
+    import textwrap
+
+    script = textwrap.dedent(r'''
+        import atexit
+        import gc
+        import logging
+        import socket
+        import sys
+        import time
+        from urllib.parse import urlsplit
+        from chack_tools import model_proxy as mp
+
+        logging.basicConfig(level=logging.INFO)
+        origin = socket.socket()
+        origin.bind(("127.0.0.1", 0))
+        origin.listen()
+        origin.settimeout(3)
+        proxy = urlsplit(mp.model_proxy_url({"CHACK_MODEL_EGRESS_PROXY": "http://127.0.0.1:1"}))
+        router = next(iter(mp._ROUTERS.values()))
+        client = socket.create_connection((proxy.hostname, proxy.port), timeout=3)
+        remote = None
+        if sys.argv[1] == "tunnel":
+            port = origin.getsockname()[1]
+            client.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: local\r\n\r\n".encode())
+            assert client.recv(4096).startswith(b"HTTP/1.1 200 ")
+            remote, _ = origin.accept()
+            remote.settimeout(3)
+        else:
+            client.sendall(b"CONNECT 127.0.0.1:")
+        deadline = time.monotonic() + 3
+        while not router._active and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert router._active == 1, "router did not accept the test connection"
+        atexit._run_exitfuncs()
+        assert not router._thread.is_alive(), "exit left the model router thread running"
+        assert client.recv(1) == b"", "exit did not close the client connection"
+        if remote:
+            assert remote.recv(1) == b"", "exit did not close the upstream connection"
+            remote.close()
+        client.close()
+        origin.close()
+        gc.collect()
+    ''')
+    completed = subprocess.run([sys.executable, "-c", script, connection_state], capture_output=True,
+                               text=True, timeout=15)
+    assert completed.returncode == 0, completed.stderr
+    assert "Task was destroyed but it is pending" not in completed.stderr
