@@ -59,3 +59,7 @@ jobs:
           tests/test_gemini_cli_heap.py
           tests/test_exec_env_per_agent.py
           tests/test_chack_tools_mcp_server.py
+          tests/test_cli_cancellation.py
+          tests/test_cli_process_cleanup.py
+          tests/test_codex_runtime_cleanup.py
+          tests/test_windows_backend_process_cleanup.py

@@ -57,3 +57,5 @@ The main loop checks `min_tools_used`, required tool names, maximum calls, and s
 Codex and Claude do not receive Chack's `task_steps_manager`; the runtime maps planning guidance to Codex `update_plan` and Claude `TodoWrite`/`Task*`, then mirrors provider plan events into Chack's shared plan state. Gemini and other transported routes can use the Chack task manager directly. Native planning calls do not count toward non-planning tool requirements.
 
 When changing a shared rule, verify the common loop, in-process SDK guardrails, LangGraph tool node, CLI prompt policy, MCP enforcement, and telemetry merge. Backend-specific tests live under [`../../tests`](../../tests).
+
+Native CLI processes start in their own sessions. On POSIX cancellation or timeout, shared cleanup signals the owned process group and captured descendants, escalating for children that ignore termination. A crashed CLI also triggers cleanup when a tool retains its output pipe, so it cannot retain memory until the run deadline. Queued output is drained before the exit is reported; zombies count as stopped. Windows uses `taskkill /T /F`.

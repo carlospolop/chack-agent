@@ -454,7 +454,7 @@ class CopilotCliExecutor:
                         _RawResult(raw_responses=raw_responses),
                     )
 
-                line = reader.next_line()
+                line = reader.next_line(process=process)
                 if line is None:
                     continue
                 if line is END_OF_OUTPUT:
@@ -624,6 +624,8 @@ class CopilotCliExecutor:
                 pass
 
         return_code = process.wait()
+        if return_code != 0:
+            _terminate_process_tree(process)
 
         if return_code != 0 and cancellation_requested():
             # Cancelled while the loop waited: the cancel stopped the CLI itself.

@@ -7,7 +7,6 @@ import os
 import inspect
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -49,7 +48,14 @@ from ..output_schema import JsonSchemaOutput
 from ..thinking_effort import claude_thinking_effort, normalize_thinking_effort
 from ..environment_credential_pool import rotate_environment_credentials
 from ..provider_launch_hooks import run_provider_pre_launch_hook
-from .cli_process import apply_pinned_exec_cwd, cli_exec_timeout_seconds, prefer_oom_kill
+from .cli_process import (
+    END_OF_OUTPUT,
+    CliLineReader,
+    apply_pinned_exec_cwd,
+    cli_exec_timeout_seconds,
+    prefer_oom_kill,
+    terminate_process_tree as _terminate_process_tree,
+)
 from .playwright_mcp import playwright_mcp_is_available, playwright_mcp_server_config
 from .web_search_fallback import (
     FALLBACK_WEB_MCP_SERVER,
@@ -250,66 +256,6 @@ def _seconds_until_claude_quota_reset(
     if reset <= current:
         reset += timedelta(days=1)
     return max(1, int((reset - current).total_seconds()) + 1)
-
-
-def _descendant_pids(pid: int) -> list[int]:
-    found: list[int] = []
-    stack = [int(pid)]
-    while stack:
-        current = stack.pop()
-        try:
-            proc = subprocess.run(
-                ["pgrep", "-P", str(current)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                check=False,
-            )
-        except Exception:
-            continue
-        children = []
-        for raw in str(proc.stdout or "").splitlines():
-            try:
-                child = int(raw.strip())
-            except Exception:
-                continue
-            children.append(child)
-        found.extend(children)
-        stack.extend(children)
-    return found
-
-
-def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
-    if os.name == "nt":  # pragma: no cover - exercised on Windows
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(int(process.pid)), "/T", "/F"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            try:
-                process.kill()
-            except Exception:
-                pass
-        return
-    pids = list(reversed(_descendant_pids(int(process.pid)))) + [int(process.pid)]
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in pids:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                continue
-            except Exception:
-                try:
-                    if pid == process.pid:
-                        process.kill()
-                except Exception:
-                    pass
-        time.sleep(1 if sig == signal.SIGTERM else 0)
-        if process.poll() is not None:
-            break
 
 
 # Claude models cap at a 200k-token context window by default. Opus 4.6 and
@@ -1290,6 +1236,7 @@ class ClaudeCodeExecutor:
                 details=details,
             )
 
+        reader = CliLineReader(process.stdout)
         try:
             # Claude Code accepts print-mode prompts on stdin. Keeping the prompt
             # out of argv avoids the operating-system ARG_MAX limit when a
@@ -1325,11 +1272,10 @@ class ClaudeCodeExecutor:
                 if process.stdout is None:
                     break
 
-                line = process.stdout.readline()
-                if line == "" and process.poll() is not None:
+                line = reader.next_line(process=process)
+                if line is END_OF_OUTPUT:
                     break
-                if not line:
-                    time.sleep(0.05)
+                if line is None:
                     continue
 
                 raw_line = str(line).rstrip("\n")
@@ -1479,6 +1425,8 @@ class ClaudeCodeExecutor:
                     report_usage(model, usage_data, partial=True)
 
         return_code = process.wait()
+        if return_code != 0:
+            _terminate_process_tree(process)
 
         _LOGGER.info(
             "Claude process exit: return_code=%s raw_lines=%d output_parts=%d return_seen=%s",

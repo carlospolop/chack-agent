@@ -744,7 +744,7 @@ class GeminiCliExecutor:
                         _RawResult(raw_responses=raw_responses),
                     )
 
-                raw_line = reader.next_line()
+                raw_line = reader.next_line(process=process)
                 if raw_line is None:
                     continue
                 if raw_line is END_OF_OUTPUT:
@@ -878,6 +878,8 @@ class GeminiCliExecutor:
                     ignored_events[event_type] = ignored_events.get(event_type, 0) + 1
 
             return_code = process.wait()
+            if return_code != 0:
+                _terminate_process_tree(process)
         finally:
             unregister_process(cancel_registration)
             if process.poll() is None:

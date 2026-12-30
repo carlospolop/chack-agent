@@ -7,7 +7,6 @@ import os
 import queue
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -41,7 +40,13 @@ from ..usage_observer import UsageDetails
 from ..llm_gateway import GatewayRoute, gateway_subprocess_env, get_gateway_route
 from ..resume_compaction import ResumeCompactionResult
 from ..thinking_effort import codex_thinking_effort, normalize_thinking_effort
-from .cli_process import exec_env_of, prefer_oom_kill
+from .cli_process import (
+    descendant_pids as _descendant_pids,
+    exec_env_of,
+    pid_is_running as _pid_is_running,
+    prefer_oom_kill,
+    terminate_process_tree as _stop_cli_process_tree,
+)
 from ..environment_credential_pool import rotate_environment_credentials
 from ..provider_launch_hooks import run_provider_pre_launch_hook
 from . import codex_daybreak
@@ -393,99 +398,11 @@ def _notify_codex_timeout(info: dict) -> None:
         pass
 
 
-def _descendant_pids(pid: int) -> list[int]:
-    found: list[int] = []
-    stack = [int(pid)]
-    while stack:
-        current = stack.pop()
-        try:
-            proc = subprocess.run(
-                ["pgrep", "-P", str(current)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-        except Exception:
-            continue
-        children = []
-        for raw in str(proc.stdout or "").splitlines():
-            try:
-                child = int(raw.strip())
-            except Exception:
-                continue
-            children.append(child)
-        found.extend(children)
-        stack.extend(children)
-    return found
-
-
-def _pid_is_running(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "posix" and os.path.isdir("/proc"):
-        try:
-            with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
-                state = handle.read().rsplit(") ", 1)[1][0]
-            return state not in {"Z", "X"}
-        except FileNotFoundError:
-            return False
-        except (OSError, IndexError):
-            pass
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except (OSError, ValueError):
-        return True  # unknown: never claim verified cancellation
-
-
 def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
     stdout = getattr(process, "stdout", None)
     if stdout is not None:
         _discard_pipe_reader(stdout)
-    if os.name == "nt":  # pragma: no cover - exercised on Windows
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(int(process.pid)), "/T", "/F"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            try:
-                process.kill()
-            except Exception:
-                pass
-        return
-    pids = list(reversed(_descendant_pids(int(process.pid)))) + [int(process.pid)]
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in pids:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                continue
-            except Exception:
-                try:
-                    if pid == process.pid:
-                        process.kill()
-                except Exception:
-                    pass
-        time.sleep(1 if sig == signal.SIGTERM else 0)
-        if sig == signal.SIGKILL:
-            # SIGKILL is asynchronous. Wait briefly before reconciling the
-            # durable ledger or the child can still appear alive at readback.
-            deadline = time.monotonic() + 1
-            while time.monotonic() < deadline and any(_pid_is_running(pid) for pid in pids):
-                time.sleep(0.05)
-        # The root may exit on SIGTERM while an isolated researcher ignores
-        # it. Escalate until every captured descendant is stopped, not merely
-        # until the Codex CLI process exits.
-        if not any(_pid_is_running(pid) for pid in pids):
-            break
+    _stop_cli_process_tree(process)
 
 
 def _reconcile_aborted_admin_children(master_dir: str, reason: str) -> int:
@@ -2507,6 +2424,8 @@ class CodexExecutor:
 
         output = self._final_output(output_parts)
         return_code = process.wait()
+        if return_code != 0:
+            _terminate_process_tree(process)
         unregister_process(cancel_registration)
         if return_code != 0:
             details = "\n".join(combined_output_lines).strip() or "No error output captured."
