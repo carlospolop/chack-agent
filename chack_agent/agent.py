@@ -28,6 +28,7 @@ from .config import ChackConfig, load_config, resolve_api_key_type, resolve_back
 from .backends.cli_process import pin_exec_cwd
 from .run_model import RunModel, executor_run_model, run_model_for_config, tag_executor
 from .env_utils import export_env
+from .expected_failures import is_provider_decision
 from .backends import build_executor
 from .backends.invocation_limits import (
     effective_turn_limit, invoke_with_turn_override, supports_turn_override, validate_turn_override,
@@ -3531,13 +3532,17 @@ class Chack:
             )
         except Exception as exc:
             limit_text = str(exc or "").lower()
-            is_budget_limit = isinstance(exc, (TimeoutError, RuntimeError)) and (
-                "max cost budget" in limit_text
-                or "max runtime" in limit_text
-                or "budget limit" in limit_text
-                or "tool-call limit" in limit_text
-                or "tool budget reached" in limit_text
-                or "tool limit" in limit_text
+            is_budget_limit = (
+                isinstance(exc, (TimeoutError, RuntimeError))
+                and "did not stop in time" not in limit_text
+                and limit_text.startswith(
+                    (
+                        "agent run exceeded max cost budget",
+                        "agent run exceeded max runtime",
+                        "agent tool-call limit reached",
+                        "tool budget reached (",
+                    )
+                )
             )
             if is_budget_limit and task_session_id:
                 try:
@@ -3577,11 +3582,17 @@ class Chack:
                         ),
                         run_model=run_model,
                     )
-            self.logger.exception(
-                "Run failed: session=%s task_session=%s ts=%s.",
+            # A thread that outlived its budget is a defect; reaching the budget is not.
+            expected = is_provider_decision(exc) or is_budget_limit
+            self.logger.log(
+                logging.WARNING if expected else logging.ERROR,
+                "Run failed: session=%s task_session=%s ts=%s error=%s: %s.",
                 session_id,
                 telemetry_task_session_id or task_session_id,
                 _log_timestamp(),
+                type(exc).__name__,
+                exc,
+                exc_info=not expected,
             )
             log_event(
                 "agent_error",
