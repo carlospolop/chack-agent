@@ -636,3 +636,70 @@ def test_the_first_repair_run_gets_only_the_turns_left(fake_gemini):
 
     assert json.loads(result["output"]) == VALID
     assert fake_gemini.turn_budgets == [2, 2, 1]
+
+
+@pytest.mark.parametrize("notices, codes", [
+    (["FatalInputError"], ["fatal_input"]),
+    (["FatalInputError: Exiting due to an error processing the @ command: "
+      "Error reading files (private-path): The path must be a string without null bytes"],
+     ["at_command", "null_bytes", "fatal_input"]),
+    (["Exiting due to a confirmation prompt requested by the command."], ["command_confirmation"]),
+    (["Exiting due to command result that is not supported in non-interactive mode."], ["unsupported_command"]),
+    (["Error: EACCES: permission denied, open private-path"], ["EACCES"]),
+    (["Unrecognized startup failure private-content"], []),
+    (["Provider refused private-content", "Error: ENOSPC: no space left on device"], ["ENOSPC"]),
+])
+def test_early_input_failure_records_only_fixed_notice_codes(fake_gemini, caplog, notices, codes):
+    secret = "private-customer-and-credential-text"
+    fake_gemini.script([{"stderr": notices + [secret], "exit": 42}])
+    with caplog.at_level("ERROR", logger="chack.gemini_cli_backend"):
+        result = _executor().invoke({"input": secret + " a@example.test"})
+    [record] = [r for r in caplog.records if r.message.startswith("Gemini CLI process failure ")]
+    state = json.loads(record.message.split("failure ", 1)[1])
+    assert state["notice_codes"] == codes
+    assert state["input"]["state"] == "completed"
+    assert state["input"]["written"] == state["input"]["chars"]
+    assert state["input"]["error"] is None
+    assert state["input"]["errno"] is None
+    assert state["input"]["at"] == 1
+    assert state["input"]["slash"] is False
+    assert state["event_counts"]["init"] == 0
+    assert record.levelname == "ERROR"  # Known, unknown and mixed failures stay visible.
+    assert len(record.message) < 1000  # Fits the embedding application's summary-line bound.
+    assert secret not in record.message
+    assert "private-path" not in record.message
+    assert "example.test" not in record.message
+    assert all(notice not in record.message for notice in notices)
+    assert result["output"].startswith("ERROR: Gemini exec failed (exit=42)")
+    assert secret in result["output"]  # Classification and caller evidence are unchanged.
+    assert len(fake_gemini.calls) == 1
+
+
+@pytest.mark.parametrize("failure", ["pipe", "encoding"])
+def test_early_exit_records_prompt_delivery_failure_without_retry(fake_gemini, monkeypatch, tmp_path, caplog, failure):
+    # A real child closes its input without reading it. A prompt larger than
+    # the pipe must fail in the writer, rather than disappear from diagnostics.
+    script = tmp_path / "closed-input"
+    script.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""
+        import os, sys, time
+        os.close(0)
+        time.sleep(0.2)
+        print("synthetic early input rejection", flush=True)
+        sys.exit(42)
+    """))
+    script.chmod(0o755)
+    monkeypatch.setenv("GEMINI_CLI_PATH", str(script))
+    secret = "\ud800" if failure == "encoding" else "private-content" * 100000
+    with caplog.at_level("ERROR", logger="chack.gemini_cli_backend"):
+        result = _executor()._run_gemini_cli(secret, timeout_seconds=5)
+    [record] = [r for r in caplog.records if r.message.startswith("Gemini CLI process failure ")]
+    state = json.loads(record.message.split("failure ", 1)[1])
+    assert state["input"]["state"] == "failed"
+    assert state["input"]["failed_at"] == "writing"
+    assert state["input"]["error"] == ("UnicodeEncodeError" if failure == "encoding" else "BrokenPipeError")
+    import errno
+    assert state["input"]["errno"] == (None if failure == "encoding" else errno.EPIPE)
+    assert state["input"]["chars"] == len(secret)
+    assert state["notice_codes"] == []
+    assert "private-content" not in record.message
+    assert result[0].startswith("ERROR: Gemini exec failed (exit=42)")
