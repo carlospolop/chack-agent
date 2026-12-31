@@ -6,6 +6,8 @@ the same MCP server used by the other CLI backends.
 """
 from __future__ import annotations
 
+from .invocation_limits import scoped_turn_override
+
 import json
 import logging
 import os
@@ -210,6 +212,7 @@ class CodeCliExecutor:
     ) -> None:
         self.backend = backend
         self.config = config
+        self._max_turns = max(1, int(config.session.max_turns or 100))
         self._model_name = model_name
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
@@ -251,6 +254,7 @@ class CodeCliExecutor:
         self._append_b64 = serialize_tools_payload(tools_append)
         self._home: str | None = None
 
+    @scoped_turn_override("_max_turns")
     def invoke(self, payload: dict[str, Any], context: Any = None) -> dict[str, Any]:
         del context
         user_input = _clean(payload.get("input"))
@@ -420,7 +424,7 @@ class CodeCliExecutor:
             with open(os.path.join(self._home, "config.toml"), "w", encoding="utf-8") as f:
                 f.write("builtin_product_skills = false\nmerge_all_available_skills = false\ntelemetry = false\n")
                 f.write("[tools]\nenabled = " + json.dumps(allowed) + "\n")
-                f.write("[loop_control]\nmax_steps_per_turn = " + str(max(1, int(self.config.session.max_turns or 100))) + "\n")
+                f.write("[loop_control]\nmax_steps_per_turn = " + str(self._max_turns) + "\n")
                 f.write("[thinking]\nenabled = " + ("false" if self._thinking_effort == "none" else "true") + "\n")
                 f.write("effort = " + json.dumps("low" if self._thinking_effort in {"none", "minimal"} else self._thinking_effort) + "\n")
             with open(os.path.join(self._home, "mcp.json"), "w", encoding="utf-8") as f:
@@ -510,7 +514,7 @@ class CodeCliExecutor:
                 cmd += ["--agent-file", os.path.join(self._home or "", "chack-agent.md")]
         else:
             cmd += ["--model", self._model_name, "--system-prompt", self._system_prompt]
-            cmd += ["--max-session-turns", str(max(1, int(self.config.session.max_turns or 100)))]
+            cmd += ["--max-session-turns", str(self._max_turns)]
             tool_limit = effective_max_tools_used(int(self.config.tools.max_tools_used or 0))
             if tool_limit > 0:
                 # Qwen's built-in web calls bypass the Chack MCP budget.
@@ -524,6 +528,8 @@ class CodeCliExecutor:
 
     def _run(self, prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], RawResult]:
         home = self._ensure_home()
+        # A reused Kimi session must receive this invocation's loop ceiling.
+        self._write_config()
         kimi_positions = dict(_kimi_wire_positions(home)) if self.backend == "kimi" else {}
         qwen_telemetry = Path(home) / "usage-telemetry.json" if self.backend == "qwen" else None
         if qwen_telemetry is not None:

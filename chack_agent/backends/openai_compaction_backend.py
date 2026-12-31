@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .invocation_limits import scoped_turn_override
+
 import inspect
 import asyncio
 import json
@@ -408,6 +410,7 @@ class AgentsExecutor:
     # thread in the server-side conversation, or else the full local transcript.
     _chain_responses: bool = True
 
+    @scoped_turn_override("max_turns")
     def invoke(self, payload: dict[str, Any], context: Any = None) -> dict[str, Any]:
         user_input = payload.get("input", "")
         self.agent.instructions = self._base_system_prompt
