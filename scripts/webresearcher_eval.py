@@ -476,7 +476,7 @@ def write_summary(out_dir: Path, rows: list[dict[str, Any]]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--env-file", default="/Users/carlospolop/git/chack/.env")
+    parser.add_argument("--env-file", default=".env", help="Environment file; the default is .env in the current directory")
     parser.add_argument("--out-dir", default=str(ROOT / ".benchmarks" / "webresearcher_eval"))
     parser.add_argument("--max-runs", type=int, default=0)
     parser.add_argument("--resume", action="store_true")
