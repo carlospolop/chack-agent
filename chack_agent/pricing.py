@@ -14,7 +14,7 @@ import yaml
 
 DEFAULT_REMOTE_PRICING_URL = (
     "https://raw.githubusercontent.com/"
-    "carlospolop/chack-agent/master/chack_agent/config/pricing.yaml"
+    "Axcalon/chack-agent/master/chack_agent/config/pricing.yaml"
 )
 DEFAULT_REMOTE_TIMEOUT_SECONDS = 1.0
 

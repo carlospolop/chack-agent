@@ -1,0 +1,49 @@
+name: Final quality sweep
+
+# Hourly safety net: starts a review for every idle PR by the listed authors. A push to master
+# reviews at once the PRs that now conflict with it (such PRs get no CI).
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-quality-sweep-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The reviewer action lives in a private repository, which a public one cannot call by name.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: action-source
+        with:
+          client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
+          owner: Axcalon
+          repositories: pr-scanner
+          permission-contents: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Axcalon/pr-scanner
+          ref: main
+          token: ${{ steps.action-source.outputs.token }}
+          path: .final-quality
+          sparse-checkout: .github/actions/final-quality-pr
+          persist-credentials: false
+      - uses: ./.final-quality/.github/actions/final-quality-pr
+        with:
+          phase: sweep
+          authors: carlospolop
+          sweep-scope: repository
+          sweep-conflicts: ${{ github.event_name == 'push' }}
+          github-token: ${{ github.token }}
+          app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
