@@ -13,6 +13,7 @@ import textwrap
 import pytest
 
 from chack_agent.backends import gemini_cli_backend
+from chack_agent.backends.final_answer import FINAL_ANSWER_TURNS
 from chack_agent.config import (
     AgentConfig,
     ChackConfig,
@@ -194,7 +195,7 @@ def test_scoped_run_chunks_continue_the_same_session_and_repair_the_answer(fake_
     result = _executor(gemini_run_turns=2, max_turns=5, max_context_tokens=100_000).invoke({"input": "Assess the service."})
 
     assert json.loads(result["output"]) == VALID
-    assert fake_gemini.turn_budgets == [2, 2, 2]
+    assert fake_gemini.turn_budgets == [2, 2, 1]
     assert all(call[call.index("-r") + 1] == "gem-1" for call in fake_gemini.calls[1:])
     assert "Continue the task" in fake_gemini.prompts[1]
     assert "'result' is a required property" in fake_gemini.prompts[2]
@@ -573,3 +574,65 @@ def test_successful_cli_does_not_emit_failure_diagnostic(fake_gemini, caplog):
     result = _executor().invoke({"input": "Synthetic successful task"})
     assert json.loads(result["output"]) == VALID
     assert not any(r.message.startswith("Gemini CLI process failure ") for r in caplog.records)
+
+
+def test_a_task_started_in_the_repair_turn_continues_past_one_run(fake_gemini):
+    fake_gemini.script([
+        _run("I will start by checking the service."),
+        _turn_limit_run(),
+        _run(json.dumps(VALID), tool_id="t3"),
+    ])
+
+    result = _executor(gemini_run_turns=2, max_turns=5, max_context_tokens=100_000).invoke({"input": "Assess the service."})
+
+    assert json.loads(result["output"]) == VALID
+    assert fake_gemini.turn_budgets == [2, 2, 1]
+    assert "is not the final answer" in fake_gemini.prompts[1]
+    assert "Continue the task" in fake_gemini.prompts[2]
+
+
+def test_a_repair_turn_shares_the_turn_budget_and_ends_with_the_final_answer_request(fake_gemini):
+    fake_gemini.script([
+        _turn_limit_run(),
+        _run("I will now check the second endpoint.", tool_id="t2"),
+        _turn_limit_run(),
+        _turn_limit_run(),
+        _run(json.dumps(VALID), tool_id="t5"),
+    ])
+
+    result = _executor(gemini_run_turns=2, max_turns=8, max_context_tokens=100_000).invoke({"input": "Assess the service."})
+
+    assert json.loads(result["output"]) == VALID
+    assert fake_gemini.turn_budgets[:4] == [2, 2, 2, 2]  # 2 + 2 before the repair, 2 + 2 in it
+    assert "final answer now" in fake_gemini.prompts[4].lower()
+
+
+@pytest.mark.parametrize("reply", ["I will now check the third endpoint.", json.dumps(DRIFTED)])
+def test_a_repair_after_the_last_turn_only_asks_for_the_answer(fake_gemini, reply):
+    fake_gemini.script([
+        _turn_limit_run(),
+        _turn_limit_run(),
+        _turn_limit_run(),
+        _run(reply, tool_id="t4"),
+        _run(json.dumps(VALID), tool_id="t5"),
+    ])
+
+    result = _executor(gemini_run_turns=2, max_turns=7, max_context_tokens=100_000).invoke({"input": "Assess the service."})
+
+    assert json.loads(result["output"]) == VALID
+    assert fake_gemini.turn_budgets == [2, 2, 2, 1, FINAL_ANSWER_TURNS]
+    assert "Do not call any more tools" in fake_gemini.prompts[4]
+    assert '"service_id"' in fake_gemini.prompts[4]  # still told the required format
+
+
+def test_the_first_repair_run_gets_only_the_turns_left(fake_gemini):
+    fake_gemini.script([
+        _turn_limit_run(),
+        _run("I will now check the second endpoint.", tool_id="t2"),
+        _run(json.dumps(VALID), tool_id="t3"),
+    ])
+
+    result = _executor(gemini_run_turns=2, max_turns=5, max_context_tokens=100_000).invoke({"input": "Assess the service."})
+
+    assert json.loads(result["output"]) == VALID
+    assert fake_gemini.turn_budgets == [2, 2, 1]

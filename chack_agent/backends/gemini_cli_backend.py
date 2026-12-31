@@ -378,27 +378,13 @@ class GeminiCliExecutor:
         del context
         user_input = str(payload.get("input", "") or "")
         prompt = self._compose_prompt(user_input)
-        output, steps, raw_result = self._run_gemini(prompt)
-        turns_used = self._run_turns() if output.startswith(_TURN_LIMIT_ERROR) else 0
-        while (
-            output.startswith(_TURN_LIMIT_ERROR)
-            and self._gemini_session_id
-            and 0 < turns_used < self._max_turns
-        ):
-            # The last run gets only the turns left, so all runs share max_turns.
-            run_turns = min(self._run_turns(), self._max_turns - turns_used)
-            self._turn_budget_override = run_turns
-            try:
-                output, more_steps, more_raw = self._run_gemini(_CONTINUE_PROMPT)
-            finally:
-                self._turn_budget_override = 0
-            steps.extend(more_steps)
-            raw_result.raw_responses.extend(more_raw.raw_responses)
-            turns_used += run_turns
-        if output.startswith(_TURN_LIMIT_ERROR) and self._gemini_session_id:
-            output, final_steps, final_raw = self._run_final_answer_turn()
-            steps.extend(final_steps)
-            raw_result.raw_responses.extend(final_raw.raw_responses)
+        output, steps, raw_result, turns_used = self._run_to_answer(prompt)
+
+        # A reply that is not an answer (a plan, a progress note) makes the repair
+        # turn do the task itself, so it continues past one CLI run like the first.
+        def run_repair(repair_prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
+            return self._run_to_answer(repair_prompt, turns_used)[:3]
+
         # The schema is only a prompt contract here. A drifting answer gets one
         # repair turn in the resumed session. It is checked against the schema
         # the prompt shows: strictifying would require the fields it leaves optional.
@@ -408,7 +394,7 @@ class GeminiCliExecutor:
             name=self._output_schema_name,
             strict=False,
             resumable=bool(self._gemini_session_id),
-            run_turn=self._run_gemini,
+            run_turn=run_repair,
             label="gemini",
         )
         steps.extend(repair_steps)
@@ -560,7 +546,50 @@ class GeminiCliExecutor:
             return min(self._max_turns, _RUN_TURNS)
         return self._max_turns
 
-    def _run_final_answer_turn(self) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
+    def _run_to_answer(
+        self, prompt: str, turns_used: int = 0
+    ) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult, int]:
+        """Run ``prompt`` and, while a CLI run ends at its turn limit, resume it.
+
+        Returns the answer, steps, raw result and the turns spent. ``turns_used``
+        are those already spent, so all runs of one task share max_turns; with
+        none left, ``prompt`` is answered without working on the task again."""
+        if 0 < self._max_turns <= turns_used:
+            return (*self._run_final_answer_turn(f"{prompt}\n\n{FINAL_ANSWER_PROMPT}"), turns_used)
+        output, steps, raw_result, spent = self._run_within_budget(prompt, turns_used)
+        turns_used += spent
+        while (
+            output.startswith(_TURN_LIMIT_ERROR)
+            and self._gemini_session_id
+            and 0 < turns_used < self._max_turns
+        ):
+            output, more_steps, more_raw, spent = self._run_within_budget(_CONTINUE_PROMPT, turns_used)
+            steps.extend(more_steps)
+            raw_result.raw_responses.extend(more_raw.raw_responses)
+            turns_used += spent
+        if output.startswith(_TURN_LIMIT_ERROR) and self._gemini_session_id:
+            output, final_steps, final_raw = self._run_final_answer_turn()
+            steps.extend(final_steps)
+            raw_result.raw_responses.extend(final_raw.raw_responses)
+        return output, steps, raw_result, turns_used
+
+    def _run_within_budget(
+        self, prompt: str, turns_used: int
+    ) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult, int]:
+        """One CLI run with at most the turns left, and the turns it spent."""
+        run_turns = self._run_turns()
+        if run_turns:
+            run_turns = min(run_turns, self._max_turns - turns_used)
+        self._turn_budget_override = run_turns
+        try:
+            output, steps, raw_result = self._run_gemini(prompt)
+        finally:
+            self._turn_budget_override = 0
+        # The CLI does not report its turns. Each turn but the answer calls at least one tool.
+        spent = run_turns if output.startswith(_TURN_LIMIT_ERROR) else min(run_turns, len(steps) + 1)
+        return output, steps, raw_result, spent
+
+    def _run_final_answer_turn(self, prompt: str = FINAL_ANSWER_PROMPT) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
         _LOGGER.warning(
             "Gemini CLI reached its turn limit (%s) without an answer; resuming session %s for the final answer",
             self._max_turns,
@@ -568,7 +597,7 @@ class GeminiCliExecutor:
         )
         self._turn_budget_override = FINAL_ANSWER_TURNS
         try:
-            return self._run_gemini(FINAL_ANSWER_PROMPT)
+            return self._run_gemini(prompt)
         finally:
             self._turn_budget_override = 0
 

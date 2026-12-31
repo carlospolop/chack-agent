@@ -83,6 +83,7 @@ def test_gemini_compaction_uses_compress_command():
 
 def test_gemini_compacts_after_turn_crosses_configured_threshold():
     executor = GeminiCliExecutor.__new__(GeminiCliExecutor)
+    executor._max_turns = 0
     executor._conversation = []
     executor._memory_limit = 0
     executor._max_context_tokens = 20

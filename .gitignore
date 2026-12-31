@@ -7,3 +7,4 @@ dist/
 build/
 .venv/
 .benchmarks/
+chack_tools_append_*.txt
