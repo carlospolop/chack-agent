@@ -520,17 +520,6 @@ def _single_line(text: str) -> str:
     return str(text or "").replace("\r", "").replace("\n", "\\n")
 
 
-def _terminal_failure_error(terminal_error: str, plain_lines: list[str]) -> str:
-    """The structured terminal error, or the CLI's last non-advisory stderr line."""
-    if terminal_error:
-        return terminal_error
-    for line in reversed(plain_lines):
-        text = str(line or "").strip()
-        if text and not _ADVISORY.search(text):
-            return text
-    return str(plain_lines[-1] or "").strip() if plain_lines else ""
-
-
 def _failure_level(terminal_error: str, *, retrying: bool) -> int:
     """A failure Chack retries itself, or one the provider decided, is a warning."""
     return logging.WARNING if retrying or is_provider_decision(terminal_error) else logging.ERROR
@@ -2136,6 +2125,7 @@ class CodexExecutor:
         usage_payload: dict[str, Any] | None = None
         combined_output_lines: list[str] = []
         error_messages: list[str] = []
+        # What ended the run: Codex's ``turn.failed``, else the last error it printed, as an event or a plain line.
         terminal_error = ""
         turn_failed = False
         plain_output_lines: list[str] = []
@@ -2309,6 +2299,8 @@ class CodexExecutor:
                     plain_output_lines.append(_preview_text(raw_line, max_chars=1000))
                     if len(plain_output_lines) > 8:
                         del plain_output_lines[:-8]
+                    if not turn_failed and not _ADVISORY.search(raw_line.strip()):
+                        terminal_error = raw_line.strip()
             event = self._parse_event_line(raw_line)
             if not event:
                 continue
@@ -2476,9 +2468,8 @@ class CodexExecutor:
             cause = _failure_cause(error_messages, plain_output_lines)
             output = f"ERROR: Codex exec failed (exit={return_code}){': ' + cause if cause else '.'}\n{details}"
             thread_id = self._thread_id or ""  # A credential change starts a new thread.
-            failure_error = _terminal_failure_error(terminal_error, plain_output_lines)
             retry_fallback = self._prepare_failure_retry(
-                details, failure_error, allow_api_key_fallback
+                details, terminal_error, allow_api_key_fallback
             )
             self._log_codex_failure(
                 "codex_exec_failed",
@@ -2487,7 +2478,7 @@ class CodexExecutor:
                 details=details,
                 return_code=return_code,
                 cause=cause,
-                level=_failure_level(failure_error, retrying=retry_fallback is not None),
+                level=_failure_level(terminal_error, retrying=retry_fallback is not None),
                 thread_id=thread_id,
             )
             if retry_fallback is not None:
@@ -2527,9 +2518,8 @@ class CodexExecutor:
             )
             output = f"ERROR: Codex exec produced no usable response.\n{details}"
             thread_id = self._thread_id or ""  # A credential change starts a new thread.
-            failure_error = _terminal_failure_error(terminal_error, plain_output_lines)
             retry_fallback = self._prepare_failure_retry(
-                details, failure_error, allow_api_key_fallback
+                details, terminal_error, allow_api_key_fallback
             )
             self._log_codex_failure(
                 "codex_no_usable_response",
@@ -2538,7 +2528,7 @@ class CodexExecutor:
                 details=details,
                 return_code=return_code,
                 cause=_failure_cause(error_messages, plain_output_lines),
-                level=_failure_level(failure_error, retrying=retry_fallback is not None),
+                level=_failure_level(terminal_error, retrying=retry_fallback is not None),
                 thread_id=thread_id,
             )
             if retry_fallback is not None:

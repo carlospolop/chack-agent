@@ -1,8 +1,11 @@
 from dataclasses import replace
 import errno
 
+import httpx
+import openai
 import pytest
 
+from chack_agent.backends.content_filter import ProviderContentFilterError
 from chack_agent.usage_observer import observe
 
 from tests.test_run_lifecycle import (
@@ -11,6 +14,13 @@ from tests.test_run_lifecycle import (
     _live_cost_config,
     isolated_run_state as isolated_run_state,
 )
+
+
+def _provider_status_error(message):
+    response = httpx.Response(429, request=httpx.Request("POST", "https://provider.test/v1/responses"))
+    return openai.RateLimitError(
+        f"Error code: 429 - {{'error': {{'message': {message!r}}}}}", response=response, body={"message": message}
+    )
 
 
 def _unlimited_config():
@@ -52,10 +62,26 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
 @pytest.mark.parametrize("error, level", [
     (TimeoutError("Agent run exceeded max runtime (60 minutes)."), "WARNING"),
     (TimeoutError("You've hit your usage limit."), "WARNING"),
+    (RuntimeError("ERROR: Claude returned an error: You've hit your session limit · resets 4:40pm (UTC)"), "WARNING"),
+    (RuntimeError("Claude AI usage limit reached|1767200000"), "WARNING"),
+    (RuntimeError("Your credit balance is too low to access the Anthropic API."), "WARNING"),
+    (RuntimeError("Selected model is at capacity. Please try a different model."), "WARNING"),
+    (RuntimeError("This content was flagged for possible cybersecurity risk. If this seems wrong, rephrase."), "WARNING"),
+    (ProviderContentFilterError(), "WARNING"),
+    (_provider_status_error("You exceeded your current quota, please check your plan and billing details."), "WARNING"),
+    (_provider_status_error("Failed to parse your usage limit reached filter."), "ERROR"),
     (TimeoutError("Agent run exceeded max runtime and the execution thread did not stop in time."), "ERROR"),
     (TimeoutError("Agent run worker thread ended without returning a result."), "ERROR"),
     (TimeoutError("Failed to parse usage limit configuration."), "ERROR"),
     (RuntimeError("Failed to parse max runtime configuration."), "ERROR"),
+    *((RuntimeError(text.format(marker)), "ERROR")
+      for marker in (
+          "Trusted Access for Cyber", "cybersecurity safety policy", "safeguards flagged this message",
+          "this content was flagged for possible cybersecurity risk", "you've hit your usage limit",
+          "usage limit reached", "session limit exceeded", "quota exceeded", "credit balance is too low",
+          "selected model is at capacity",
+      )
+      for text in ("Failed to parse {} configuration.", "{} handler crashed")),
     (OSError(getattr(errno, "EDQUOT", errno.ENOSPC), "Disk quota exceeded"), "ERROR"),
 ])
 def test_a_run_ended_by_its_budget_or_the_provider_is_logged_as_a_warning(isolated_run_state, caplog, error, level):

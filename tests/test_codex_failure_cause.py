@@ -118,7 +118,8 @@ def test_plain_cli_usage_limit_is_a_warning(monkeypatch, caplog):
     _run_cli(monkeypatch, caplog, [USAGE_LIMIT], level=logging.WARNING)
 
 
-def test_only_the_last_plain_cli_failure_controls_retry_and_severity(monkeypatch, caplog):
+@pytest.mark.parametrize("earlier", [USAGE_LIMIT, json.dumps({"type": "error", "message": USAGE_LIMIT})])
+def test_only_the_last_failure_printed_controls_retry_and_severity(monkeypatch, caplog, earlier):
     executor = _executor()
     executor._use_codex_access_token = True
     executor._codex_access_token = "still-valid"
@@ -128,7 +129,7 @@ def test_only_the_last_plain_cli_failure_controls_retry_and_severity(monkeypatch
     _run_cli(
         monkeypatch,
         caplog,
-        [USAGE_LIMIT, "stream disconnected before completion"],
+        [earlier, "stream disconnected before completion"],
         executor=executor,
         allow_api_key_fallback=True,
     )
