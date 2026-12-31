@@ -16,6 +16,16 @@ from tests.test_run_lifecycle import (
 )
 
 
+class _ProviderError(RuntimeError):
+    """A provider adapter's explicitly typed decision."""
+
+    _chack_provider_decision = True
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.body = {"message": message}
+
+
 def _provider_status_error(message):
     response = httpx.Response(429, request=httpx.Request("POST", "https://provider.test/v1/responses"))
     return openai.RateLimitError(
@@ -61,15 +71,17 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
 
 @pytest.mark.parametrize("error, level", [
     (TimeoutError("Agent run exceeded max runtime (60 minutes)."), "WARNING"),
-    (TimeoutError("You've hit your usage limit."), "WARNING"),
-    (RuntimeError("ERROR: Claude returned an error: You've hit your session limit · resets 4:40pm (UTC)"), "WARNING"),
-    (RuntimeError("Claude AI usage limit reached|1767200000"), "WARNING"),
-    (RuntimeError("Your credit balance is too low to access the Anthropic API."), "WARNING"),
-    (RuntimeError("Selected model is at capacity. Please try a different model."), "WARNING"),
-    (RuntimeError("This content was flagged for possible cybersecurity risk. If this seems wrong, rephrase."), "WARNING"),
+    (_ProviderError("You've hit your usage limit."), "WARNING"),
+    (_ProviderError("ERROR: Claude returned an error: You've hit your session limit · resets 4:40pm (UTC)"), "WARNING"),
+    (_ProviderError("Claude AI usage limit reached|1767200000"), "WARNING"),
+    (_ProviderError("Your credit balance is too low to access the Anthropic API."), "WARNING"),
+    (_ProviderError("Selected model is at capacity. Please try a different model."), "WARNING"),
+    (_ProviderError("This content was flagged for possible cybersecurity risk. If this seems wrong, rephrase."), "WARNING"),
     (ProviderContentFilterError(), "WARNING"),
     (_provider_status_error("You exceeded your current quota, please check your plan and billing details."), "WARNING"),
     (_provider_status_error("Failed to parse your usage limit reached filter."), "ERROR"),
+    (ValueError("Quota exceeded."), "ERROR"),
+    (RuntimeError("This content was flagged for possible cybersecurity risk. Handler crashed."), "ERROR"),
     (TimeoutError("Agent run exceeded max runtime and the execution thread did not stop in time."), "ERROR"),
     (TimeoutError("Agent run worker thread ended without returning a result."), "ERROR"),
     (TimeoutError("Failed to parse usage limit configuration."), "ERROR"),

@@ -522,7 +522,7 @@ def _single_line(text: str) -> str:
 
 def _failure_level(terminal_error: str, *, retrying: bool) -> int:
     """A failure Chack retries itself, or one the provider decided, is a warning."""
-    return logging.WARNING if retrying or is_provider_decision(terminal_error) else logging.ERROR
+    return logging.WARNING if retrying or is_provider_decision(terminal_error, trusted_text=True) else logging.ERROR
 
 
 class _BackgroundLineReader:

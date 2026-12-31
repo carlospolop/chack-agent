@@ -8,5 +8,7 @@ class ProviderContentFilterError(RuntimeError):
     policy refusal apart from an empty answer.
     """
 
+    _chack_provider_decision = True
+
     def __init__(self, detail: str = "finish_reason=content_filter") -> None:
         super().__init__(f"Provider content filter stopped the response ({detail})")

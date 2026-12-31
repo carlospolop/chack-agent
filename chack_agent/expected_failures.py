@@ -32,21 +32,28 @@ _PROVIDER_DECISION = re.compile(
 )
 
 
-def _provider_message(error: object) -> str:
-    """The provider's own message inside an SDK status error, else the error's text."""
+def _provider_message(error: object, *, trusted_text: bool) -> str:
+    """Return text only when its producer establishes that it came from a provider."""
+    if isinstance(error, str):
+        return error.strip() if trusted_text else ""
+    if getattr(error, "_chack_provider_decision", False):
+        return str(error or "").strip()
     body = getattr(error, "body", None)
-    if isinstance(body, dict):
+    if isinstance(body, dict) and getattr(error, "response", None) is not None:
         nested = body.get("error")
         message = (nested if isinstance(nested, dict) else body).get("message")
         if isinstance(message, str) and message.strip():
             return message.strip()
-    return str(error or "").strip()
+    return ""
 
 
-def is_provider_decision(error: object) -> bool:
+def is_provider_decision(error: object, *, trusted_text: bool = False) -> bool:
     """Whether one provider error is a policy refusal or a spent allowance.
 
-    Pass the error that ended the run, never captured output: a tool result can
-    repeat any of these messages. Unknown wording is not a decision.
+    ``trusted_text`` is for text read directly from a provider boundary, such as
+    Codex's terminal error event. Arbitrary exception text is not provenance: a
+    local failure can quote a provider message. Unknown wording is not a decision.
     """
-    return _PROVIDER_DECISION.match(_provider_message(error)) is not None
+    return _PROVIDER_DECISION.match(
+        _provider_message(error, trusted_text=trusted_text)
+    ) is not None
