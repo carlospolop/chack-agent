@@ -7,6 +7,12 @@
 - **Clean up after a verified merge.** Confirm the changes landed, including after squash/rebase, and that no open PR or unmerged work needs the branch. Delete only your completed task's remote/local branch and worktree; prune stale refs. Never delete default, protected, shared, or unrelated branches.
 - **Leave a clean environment.** Check for leftover branches, worktrees, and uncommitted changes. Clean up safely or explain what must remain; never merge or delete when authorization or safety is uncertain.
 
+## Pull requests
+
+- **Change `master` only through a pull request** from a branch of this repository. The [Final quality PR agent](.github/workflows/pr-review.yml) reviews each one, alone merges it, and explains each merge or close in a comment. Watch your PR until it is merged or closed; after a close, fix what the comment names, push and reopen it. The scheduled pricing and model-list workflows push their generated files directly.
+- **This repository is public.** Never put private Axcalon code, logs, customer data or credentials in a PR, commit or comment, and never add a self-hosted runner. Fork PRs are not reviewed automatically.
+- **Consumers install `master`.** A merge reaches Axcalon production at the next image build, so keep changes backward compatible.
+
 ## Model CLI configuration
 
 - **Codex config keys can break between versions.** The per-run `config.toml` turns off prompt parts a headless run never uses (`_CODEX_UNUSED_PROMPT_PARTS_OFF` in `chack_agent/backends/codex_backend.py`). Some are experimental keys whose type has already changed once (`tools.experimental_request_user_input` is a table, not a boolean); if a Codex release changes one again, Codex rejects the config and every run fails. After bumping the Codex CLI, run `tests/test_codex_model_catalog.py` with that CLI installed: it renders the real prompt with `codex debug prompt-input` and fails on a rejected key or a returning prompt part.

@@ -1,0 +1,129 @@
+name: Final quality PR
+run-name: Final quality review ${{ inputs.pr || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }} @ ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || inputs.trusted_head || 'dispatch' }}
+
+# Merges, repairs or closes each PR opened from a branch of this repository. This repository is public:
+# forks never start a job that holds secrets, and no job uses a self-hosted runner.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_run:
+    workflows: [Build chack-agent]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to review
+        type: number
+        required: true
+      apply:
+        description: Publish the decision
+        type: boolean
+        default: false
+      attempt:
+        description: Requeue counter after a refused merge
+        default: '0'
+      trusted_head:
+        description: Head commit a maintainer already authorized for merging (set by re-reviews)
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-quality-pr-${{ inputs.pr || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request_target'
+      && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: write
+    outputs:
+      pr: ${{ steps.review.outputs.pr }}
+      decision-artifact: ${{ steps.review.outputs.decision-artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      # The reviewer action lives in a private repository, which a public one cannot call by name.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: action-source
+        with:
+          client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
+          owner: Axcalon
+          repositories: pr-scanner
+          permission-contents: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Axcalon/pr-scanner
+          ref: main
+          token: ${{ steps.action-source.outputs.token }}
+          path: .final-quality
+          sparse-checkout: .github/actions/final-quality-pr
+          persist-credentials: false
+      - uses: ./.final-quality/.github/actions/final-quality-pr
+        id: review
+        with:
+          phase: review
+          authors: carlospolop
+          trusted-head: ${{ inputs.trusted_head || '' }}
+          pr: ${{ inputs.pr || github.event.pull_request.number }}
+          github-token: ${{ github.token }}
+          codex-token: ${{ secrets.CODEX_ACCESS_TOKEN }}
+          app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
+
+  publish:
+    needs: review
+    if: needs.review.outputs.pr != '' && needs.review.outputs.decision-artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: write
+    steps:
+      # The reviewer action lives in a private repository, which a public one cannot call by name.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: action-source
+        with:
+          client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
+          owner: Axcalon
+          repositories: pr-scanner
+          permission-contents: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Axcalon/pr-scanner
+          ref: main
+          token: ${{ steps.action-source.outputs.token }}
+          path: .final-quality
+          sparse-checkout: .github/actions/final-quality-pr
+          persist-credentials: false
+      - uses: ./.final-quality/.github/actions/final-quality-pr
+        with:
+          phase: publish
+          authors: carlospolop
+          trusted-head: ${{ inputs.trusted_head || '' }}
+          pr: ${{ needs.review.outputs.pr }}
+          github-token: ${{ github.token }}
+          app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
+          app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
+          decision-artifact: ${{ needs.review.outputs.decision-artifact }}
+          apply: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}
+          attempt: ${{ inputs.attempt || '0' }}

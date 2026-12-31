@@ -26,7 +26,7 @@ except ImportError:
     function_tool = None
 
 
-_USER_AGENT = "chack-agent/0.1 (https://github.com/carlospolop/chack-agent)"
+_USER_AGENT = "chack-agent/0.1 (https://github.com/Axcalon/chack-agent)"
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 _WIKI_LANGUAGE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]+)?$")
 _COORDINATES = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")

@@ -259,7 +259,7 @@ The composite Action accepts prompts, schemas, model settings, JSON overrides fo
 ```yaml
 - name: Run chack-agent
   id: chack
-  uses: carlospolop/chack-agent@master
+  uses: Axcalon/chack-agent@master
   with:
     provider: openai
     model_primary: gpt-5.4
