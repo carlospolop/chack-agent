@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .invocation_limits import scoped_turn_override
+from .invocation_limits import effective_turn_limit, scoped_turn_override
 
 import hashlib
 import json
@@ -965,11 +965,17 @@ class ClaudeCodeExecutor:
             self._max_turns,
             self._claude_session_id,
         )
-        self._turn_budget_override = FINAL_ANSWER_TURNS
+        previous_override = self._turn_budget_override
+        # The final-answer grace is a new invocation, not permission to widen
+        # the configured/scoped ceiling (in particular a one-turn session).
+        self._turn_budget_override = effective_turn_limit(
+            effective_turn_limit(self._max_turns, FINAL_ANSWER_TURNS),
+            previous_override or None,
+        )
         try:
             return self._run_claude(FINAL_ANSWER_PROMPT)
         finally:
-            self._turn_budget_override = 0
+            self._turn_budget_override = previous_override
 
     def _run_claude(self, prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
         self._refresh_provider_credentials()
