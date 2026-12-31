@@ -652,7 +652,7 @@ def run_case(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate researcher_administrator with complex research prompts.")
-    parser.add_argument("--env-file", default="/Users/carlospolop/git/chack/.env")
+    parser.add_argument("--env-file", default=".env", help="Environment file; the default is .env in the current directory")
     parser.add_argument("--out-dir", default=".benchmarks/researcher_administrator_eval")
     parser.add_argument("--backends", nargs="+", choices=sorted(BACKEND_PROFILES), default=["codex", "claude"])
     parser.add_argument("--topics", nargs="+", choices=sorted(TOPICS), default=list(TOPICS))
