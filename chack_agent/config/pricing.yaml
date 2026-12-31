@@ -28,9 +28,9 @@ models:
     cache_read: 0.03
     output: 3
   amazon/ergo-1.0:batch:
-    input: 0.467
+    input: 0.458
     cache_read: 0.015
-    output: 1.366
+    output: 1.338
   amazon/ergo-1.0:tee:
     input: 1.6
     cache_read: 0.0544
@@ -278,16 +278,16 @@ models:
     cache_read: 0.0069
     output: 0.6468
   deepseek/deepseek-v4-pro:
-    input: 0.89
-    cache_read: 0.2
-    output: 1.5069
+    input: 1.3
+    cache_read: 0.1
+    output: 2.6
   deepseek/deepseek-v4-pro-0813:
     input: 1.32
     cache_read: 0.044
     output: 3.96
   deepseek/deepseek-v4.1-flash:
     input: 0.05
-    cache_read: 0.018
+    cache_read: 0.024
     output: 0.24
   deepseek/deepseek-v4.1-flash-1017:
     input: 0.04
@@ -302,13 +302,13 @@ models:
     cache_read: 0.006
     output: 1.2
   deepseek/deepseek-v4.1-flash-1214:
-    input: 0.015
-    cache_read: 0.0003
-    output: 0.06
+    input: 0.028
+    cache_read: 0.018
+    output: 0.15
   deepseek/deepseek-v4.1-flash-1214:batch:
-    input: 0.038
-    cache_read: 0.002
-    output: 0.135
+    input: 0.05
+    cache_read: 0
+    output: 0.15
   deepseek/deepseek-v4.1-flash-1214:tee:
     input: 0.21
     cache_read: 0.0021
@@ -509,13 +509,13 @@ models:
     cache_read: 0.04
     output: 0.45
   google/gemma-3-4b-it:
-    input: 0.05
-    cache_read: 0.05
-    output: 0.1
+    input: 0.04
+    cache_read: 0.02
+    output: 0.05
   google/gemma-4-26b-a4b-it:
-    input: 0.06375
-    cache_read: 0.031875
-    output: 0.19125
+    input: 0.0455
+    cache_read: 0.02275
+    output: 0.221
   google/gemma-4-26b-a4b-it:free:
     input: 0
     cache_read: 0
@@ -525,9 +525,9 @@ models:
     cache_read: 0.00864
     output: 0.117
   google/gemma-4-31b-it:
-    input: 0.059
-    cache_read: 0.029
-    output: 0.098
+    input: 0.107
+    cache_read: 0.054
+    output: 0.18
   google/gemma-4-31b-it:free:
     input: 0
     cache_read: 0
@@ -1216,7 +1216,7 @@ models:
     output: 0.36
   openai/gpt-oss-120b:batch:
     input: 0.0296
-    cache_read: 0.0296
+    cache_read: 0.0148
     output: 0.136
   openai/gpt-oss-120b:tee:
     input: 0.12
@@ -1228,7 +1228,7 @@ models:
     output: 0.13
   openai/gpt-oss-20b:batch:
     input: 0.024
-    cache_read: 0.024
+    cache_read: 0.012
     output: 0.112
   openai/gpt-oss-safeguard-20b:
     input: 0.17
@@ -1340,9 +1340,9 @@ models:
     cache_read: 0.12
     output: 0.5
   qwen/qwen3-30b-a3b-instruct-2507:
-    input: 0.09
-    cache_read: 0.09
-    output: 0.3
+    input: 0.1
+    cache_read: 0.05
+    output: 0.32
   qwen/qwen3-30b-a3b-instruct-2507:tee:
     input: 0.1
     cache_read: 0.05
@@ -1479,9 +1479,9 @@ models:
     cache_read: 0.059
     output: 1.96
   qwen/qwen3.8-27b:batch:
-    input: 0.16
-    cache_read: 0.04
-    output: 2
+    input: 0.12
+    cache_read: 0.03
+    output: 1.5
   qwen/qwen3.8-27b:tee:
     input: 0.04
     cache_read: 0.01632
@@ -1654,9 +1654,9 @@ models:
     cache_read: 0.02838
     output: 0.24
   thinkingmachines/inkling-2-small:
-    input: 0.19
-    cache_read: 0.19
-    output: 1.5
+    input: 0.3
+    cache_read: 0.03
+    output: 1
   thinkingmachines/inkling-2-small:tee:
     input: 0.3
     cache_read: 0.03
@@ -1842,9 +1842,9 @@ models:
     cache_write: 2.5
     output: 10
   ~deepseek/deepseek-flash-latest:
-    input: 0.015
-    cache_read: 0.0003
-    output: 0.06
+    input: 0.028
+    cache_read: 0.018
+    output: 0.15
   ~deepseek/deepseek-flash-latest:tee:
     input: 0.21
     cache_read: 0.0021
