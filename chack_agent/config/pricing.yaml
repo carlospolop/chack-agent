@@ -28,9 +28,9 @@ models:
     cache_read: 0.03
     output: 3
   amazon/ergo-1.0:batch:
-    input: 0.458
+    input: 0.468
     cache_read: 0.015
-    output: 1.338
+    output: 1.403
   amazon/ergo-1.0:tee:
     input: 1.6
     cache_read: 0.0544
@@ -302,9 +302,9 @@ models:
     cache_read: 0.006
     output: 1.2
   deepseek/deepseek-v4.1-flash-1214:
-    input: 0.028
-    cache_read: 0.018
-    output: 0.15
+    input: 0.0225
+    cache_read: 0.00045
+    output: 0.09
   deepseek/deepseek-v4.1-flash-1214:batch:
     input: 0.05
     cache_read: 0
@@ -513,9 +513,9 @@ models:
     cache_read: 0.02
     output: 0.05
   google/gemma-4-26b-a4b-it:
-    input: 0.0455
-    cache_read: 0.02275
-    output: 0.221
+    input: 0.032878
+    cache_read: 0.009225
+    output: 0.120553
   google/gemma-4-26b-a4b-it:free:
     input: 0
     cache_read: 0
@@ -525,9 +525,9 @@ models:
     cache_read: 0.00864
     output: 0.117
   google/gemma-4-31b-it:
-    input: 0.107
-    cache_read: 0.054
-    output: 0.18
+    input: 0.059
+    cache_read: 0.029
+    output: 0.098
   google/gemma-4-31b-it:free:
     input: 0
     cache_read: 0
@@ -1509,9 +1509,9 @@ models:
     cache_read: 0.016
     output: 0.47
   qwen/qwen4-35b-a3b:
-    input: 0.06
-    cache_read: 0.003
-    output: 0.36
+    input: 0.02
+    cache_read: 0.02
+    output: 0.15
   qwen/qwen4-35b-a3b:batch:
     input: 0.03
     cache_read: 0.002
@@ -1842,9 +1842,9 @@ models:
     cache_write: 2.5
     output: 10
   ~deepseek/deepseek-flash-latest:
-    input: 0.028
-    cache_read: 0.018
-    output: 0.15
+    input: 0.0225
+    cache_read: 0.00045
+    output: 0.09
   ~deepseek/deepseek-flash-latest:tee:
     input: 0.21
     cache_read: 0.0021
