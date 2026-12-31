@@ -48,6 +48,28 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
     assert sum(e.cost_usd for e in events) > 0
 
 
+@pytest.mark.parametrize("message, level", [
+    ("Agent run exceeded max runtime (60 minutes).", "WARNING"),
+    ("You've hit your usage limit.", "WARNING"),
+    ("Agent run exceeded max runtime and the execution thread did not stop in time.", "ERROR"),
+    ("Agent run worker thread ended without returning a result.", "ERROR"),
+])
+def test_a_run_ended_by_its_budget_or_the_provider_is_logged_as_a_warning(isolated_run_state, caplog, message, level):
+    class Executor:
+        def invoke(self, _payload, context=None):
+            raise TimeoutError(message)
+
+    class FailingChack(_LiveCostChack):
+        def _get_executor(self, *_args, **_kwargs):
+            return Executor()
+
+    with caplog.at_level("WARNING", logger="chack.agent"), pytest.raises(TimeoutError, match="Agent run|usage limit"):
+        _run(FailingChack, _unlimited_config(), "failing")
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Run failed")]
+    assert (record.levelname, bool(record.exc_info)) == (level, level == "ERROR")
+    assert f"TimeoutError: {message}" in record.getMessage()
+
+
 def test_a_failing_observer_never_breaks_the_run(isolated_run_state):
     def broken(_event):
         raise RuntimeError("ledger down")

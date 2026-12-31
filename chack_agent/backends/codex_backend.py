@@ -48,6 +48,7 @@ from .cli_process import (
     terminate_process_tree as _stop_cli_process_tree,
 )
 from ..environment_credential_pool import rotate_environment_credentials
+from ..expected_failures import is_provider_decision
 from ..provider_launch_hooks import run_provider_pre_launch_hook
 from . import codex_daybreak
 from .final_answer import TOOL_CALL_AS_TEXT, final_answer_problem, tool_argument_shapes
@@ -517,6 +518,11 @@ def _single_line(text: str) -> str:
     """Log text on one line: CloudWatch splits a message at each newline into separate events, so an alert on the
     ``ERROR`` line would otherwise see only its first line."""
     return str(text or "").replace("\r", "").replace("\n", "\\n")
+
+
+def _failure_level(terminal_error: str, *, retrying: bool) -> int:
+    """A failure Chack retries itself, or one the provider decided, is a warning."""
+    return logging.WARNING if retrying or is_provider_decision(terminal_error) else logging.ERROR
 
 
 class _BackgroundLineReader:
@@ -2119,6 +2125,7 @@ class CodexExecutor:
         usage_payload: dict[str, Any] | None = None
         combined_output_lines: list[str] = []
         error_messages: list[str] = []
+        terminal_error = ""
         plain_output_lines: list[str] = []
         started_at = time.monotonic()
         started_wall = time.time()
@@ -2164,6 +2171,7 @@ class CodexExecutor:
                     cwd=exec_cwd,
                     details="\n".join(combined_output_lines).strip()
                     or "Cancelled before Codex produced captured output.",
+                    level=logging.WARNING,  # The caller asked for it.
                 )
                 return (
                     "ERROR: Codex execution cancelled.",
@@ -2313,11 +2321,13 @@ class CodexExecutor:
                 message = str(event.get("message", "") or "").strip()
                 if message:
                     error_messages.append(message)
+                    terminal_error = message
                 continue
 
             if event_type == "turn.failed":
                 failure = event.get("error")
                 message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
+                terminal_error = message or terminal_error
                 if message and message not in error_messages:
                     error_messages.append(message)
                 continue
@@ -2450,6 +2460,9 @@ class CodexExecutor:
                 except (FileNotFoundError, OSError, ValueError, TypeError):
                     pass
             cause = _failure_cause(error_messages, plain_output_lines)
+            output = f"ERROR: Codex exec failed (exit={return_code}){': ' + cause if cause else '.'}\n{details}"
+            thread_id = self._thread_id or ""  # A credential change starts a new thread.
+            retry_fallback = self._prepare_failure_retry(details, output, allow_api_key_fallback)
             self._log_codex_failure(
                 "codex_exec_failed",
                 command=command,
@@ -2457,23 +2470,12 @@ class CodexExecutor:
                 details=details,
                 return_code=return_code,
                 cause=cause,
+                level=_failure_level(terminal_error, retrying=retry_fallback is not None),
+                thread_id=thread_id,
             )
-            if self._disable_daybreak_after_rejection(details):
-                return self._run_codex_once(
-                    prompt,
-                    allow_api_key_fallback=allow_api_key_fallback,
-                )
-            result = (
-                f"ERROR: Codex exec failed (exit={return_code}){': ' + cause if cause else '.'}\n{details}",
-                steps,
-                _RawResult(raw_responses=[]),
-            )
-            return self._maybe_retry_with_api_key(
-                prompt,
-                result,
-                allow_api_key_fallback,
-                codex_exec_failed=True,
-            )
+            if retry_fallback is not None:
+                return self._run_codex_once(prompt, allow_api_key_fallback=retry_fallback)
+            return output, steps, _RawResult(raw_responses=[])
 
         raw_responses: list[Any] = []
         if usage_payload is not None:
@@ -2506,6 +2508,9 @@ class CodexExecutor:
             details = "\n".join(error_messages or combined_output_lines).strip() or (
                 "Codex CLI exited successfully but produced no response events."
             )
+            output = f"ERROR: Codex exec produced no usable response.\n{details}"
+            thread_id = self._thread_id or ""  # A credential change starts a new thread.
+            retry_fallback = self._prepare_failure_retry(details, output, allow_api_key_fallback)
             self._log_codex_failure(
                 "codex_no_usable_response",
                 command=command,
@@ -2513,24 +2518,13 @@ class CodexExecutor:
                 details=details,
                 return_code=return_code,
                 cause=_failure_cause(error_messages, plain_output_lines),
+                level=_failure_level(terminal_error, retrying=retry_fallback is not None),
+                thread_id=thread_id,
             )
-            if self._disable_daybreak_after_rejection(details):
-                return self._run_codex_once(
-                    prompt,
-                    allow_api_key_fallback=allow_api_key_fallback,
-                )
-            result = (
-                f"ERROR: Codex exec produced no usable response.\n{details}",
-                steps,
-                _RawResult(raw_responses=[]),
-            )
-            return self._maybe_retry_with_api_key(
-                prompt,
-                result,
-                allow_api_key_fallback,
-                codex_exec_failed=True,
-            )
-        result = (
+            if retry_fallback is not None:
+                return self._run_codex_once(prompt, allow_api_key_fallback=retry_fallback)
+            return output, steps, _RawResult(raw_responses=[])
+        return (
             output,
             steps,
             _RawResult(
@@ -2539,29 +2533,21 @@ class CodexExecutor:
                 time_to_first_token_source="codex_first_response_event",
             ),
         )
-        return self._maybe_retry_with_api_key(
-            prompt,
-            result,
-            allow_api_key_fallback,
-            codex_exec_failed=False,
-        )
 
-    def _maybe_retry_with_api_key(
-        self,
-        prompt: str,
-        result: tuple[str, list[tuple[ToolAction, Any]], _RawResult],
-        allow_api_key_fallback: bool,
-        *,
-        codex_exec_failed: bool,
-    ) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
+    def _prepare_failure_retry(self, details: str, output: str, allow_api_key_fallback: bool) -> bool | None:
+        """Change what made a failed run fail, when it can be changed.
+
+        Returns the ``allow_api_key_fallback`` to run again with, or ``None``
+        when the failure is final.
+        """
+        if self._disable_daybreak_after_rejection(details):
+            return allow_api_key_fallback
         if not allow_api_key_fallback:
-            return result
+            return None
         if not self._use_codex_access_token:
-            return result
-        if not codex_exec_failed:
-            return result
-        if not self._looks_like_auth_failure(result[0]):
-            return result
+            return None
+        if not self._looks_like_auth_failure(output):
+            return None
 
         rotated = rotate_environment_credentials("codex", self._codex_access_token)
         rotated_token = str(rotated.get("access_token", "") or "").strip()
@@ -2577,10 +2563,10 @@ class CodexExecutor:
             self._existing_codex_auth_file = ""
             if self._codex_home:
                 self._write_codex_auth(self._codex_home)
-            return self._run_codex_once(prompt, allow_api_key_fallback=True)
+            return True
 
         if not self._fallback_openai_api_key:
-            return result
+            return None
 
         _LOGGER.warning(
             "Codex access token failed. Falling back to OPENAI_API_KEY for provider=codex."
@@ -2588,7 +2574,7 @@ class CodexExecutor:
         self._use_codex_access_token = False
         self._openai_api_key = self._fallback_openai_api_key
         self._remove_codex_auth_file()
-        return self._run_codex_once(prompt, allow_api_key_fallback=False)
+        return False
 
     def _log_codex_failure(
         self,
@@ -2599,13 +2585,17 @@ class CodexExecutor:
         details: str,
         return_code: int | None = None,
         cause: str = "",
+        level: int = logging.ERROR,
+        thread_id: str | None = None,
     ) -> None:
+        thread_id = str((self._thread_id if thread_id is None else thread_id) or "")
         preview = _preview_text(details)
         command_executable = os.path.basename(str(command[0])) if command else ""
         command_argument_count = max(0, len(command) - 1)
         # The cause leads and the record stays on one line, so the alerting
         # ERROR event carries why the run failed, not the last streamed event.
-        _LOGGER.error(
+        _LOGGER.log(
+            level,
             "Codex CLI failure: type=%s provider=%s model=%s return_code=%s cause=%s "
             "thread_id=%s cwd=%s command_executable=%s command_argument_count=%d "
             "details=%s ts=%s",
@@ -2614,7 +2604,7 @@ class CodexExecutor:
             self._model_name,
             return_code,
             _single_line(cause) or "-",
-            self._thread_id or "",
+            thread_id,
             cwd,
             command_executable,
             command_argument_count,
@@ -2629,7 +2619,7 @@ class CodexExecutor:
                     "provider": str(self._model_provider or ""),
                     "model": str(self._model_name or ""),
                     "return_code": return_code,
-                    "thread_id": str(self._thread_id or ""),
+                    "thread_id": thread_id,
                     "cwd": str(cwd or ""),
                     "command_executable": command_executable,
                     "command_argument_count": command_argument_count,

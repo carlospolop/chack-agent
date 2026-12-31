@@ -5,7 +5,7 @@ import json
 import pytest
 
 from chack_agent.backends.claude_code_backend import ClaudeCodeExecutor
-from chack_agent.backends.codex_backend import CodexExecutor, _RawResult as CodexRawResult
+from chack_agent.backends.codex_backend import CodexExecutor
 from chack_agent.environment_credential_pool import (
     reset_environment_credential_pool_for_tests,
     rotate_environment_credentials,
@@ -84,23 +84,11 @@ def test_codex_auth_failure_retries_with_next_pool_token(monkeypatch):
     executor._use_existing_codex_auth_file = False
     executor._existing_codex_auth_file = ""
     executor._codex_home = None
-    calls = []
-    executor._run_codex_once = lambda prompt, allow_api_key_fallback: (
-        calls.append((prompt, allow_api_key_fallback))
-        or ("ok", [], CodexRawResult(raw_responses=[]))
-    )
+    executor._daybreak_program = ""
 
-    result = executor._maybe_retry_with_api_key(
-        "prompt",
-        ("ERROR: quota exceeded", [], CodexRawResult(raw_responses=[])),
-        True,
-        codex_exec_failed=True,
-    )
-
-    assert result[0] == "ok"
+    assert executor._prepare_failure_retry("quota exceeded", "ERROR: quota exceeded", True) is True
     assert executor._codex_access_token == "codex-b"
     assert executor._thread_id is None
-    assert calls == [("prompt", True)]
 
 
 def test_claude_auth_failure_retries_with_next_pool_token(monkeypatch):
