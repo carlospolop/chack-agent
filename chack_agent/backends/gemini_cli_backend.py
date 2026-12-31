@@ -167,7 +167,46 @@ def _escape_at_commands(prompt: str) -> str:
     return re.sub(r"(?<!\\)@", r"\\@", prompt)
 
 
-def _send_prompt(process: subprocess.Popen, prompt: str) -> None:
+class _PromptDelivery:
+    """Observable writer state, never the prompt or an exception's message."""
+
+    def __init__(self, chars: int) -> None:
+        self._lock = threading.Lock()
+        self._state = {"state": "pending", "chars": chars, "written": None, "error": None, "errno": None}
+
+    def update(self, **state: Any) -> None:
+        with self._lock:
+            self._state.update(state)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._state)
+
+
+# These are observations of fixed CLI/OS notices, not a cause inferred from an
+# exit status. Never copy a path, message, event name or exception value here.
+_FAILURE_NOTICE_PATTERNS = (
+    ("at_command", r"exiting due to an error processing the @ command"),
+    ("null_bytes", r"(?:without|must not contain) null bytes"),
+    ("fatal_input", r"\bfatalinputerror\b"),
+    ("command_confirmation", r"exiting due to a confirmation prompt requested by the command"),
+    ("unsupported_command", r"exiting due to command result that is not supported in non-interactive mode"),
+    *((name, rf"\b{name}\b") for name in ("EACCES", "ENOENT", "ENOSPC", "EMFILE", "ENOMEM")),
+)
+
+
+def _failure_notice_codes(lines: list[str]) -> list[str]:
+    # Only the bounded recent plain-text tail: stream events may echo user
+    # content, and unbounded CLI output must not make diagnostics grow.
+    tail = []
+    for line in lines[-32:]:
+        # Do not join the ends: that can invent a notice across the gap.
+        tail.extend((line,) if len(line) <= 4096 else (line[:2048], line[-2048:]))
+    return [name for name, pattern in _FAILURE_NOTICE_PATTERNS
+            if any(re.search(pattern, line, re.IGNORECASE) for line in tail)]
+
+
+def _send_prompt(process: subprocess.Popen, prompt: str) -> _PromptDelivery:
     """Write the prompt to the CLI's stdin without blocking on the pipe buffer.
 
     Gemini CLI gives piped input only 500 ms to start arriving, so the write
@@ -175,14 +214,25 @@ def _send_prompt(process: subprocess.Popen, prompt: str) -> None:
     blocking the caller before it begins draining stdout.
     """
 
+    delivery = _PromptDelivery(len(prompt))
+
     def write() -> None:
         try:
-            process.stdin.write(prompt)
+            delivery.update(state="writing")
+            written = process.stdin.write(prompt)
+            delivery.update(state="closing", written=written)
             process.stdin.close()
-        except (BrokenPipeError, OSError, ValueError):
-            pass
+            delivery.update(state="completed")
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            error = next(kind.__name__ for kind in
+                         (BrokenPipeError, UnicodeEncodeError, UnicodeError, OSError, ValueError)
+                         if isinstance(exc, kind))
+            number = getattr(exc, "errno", None)
+            delivery.update(state="failed", failed_at=delivery.snapshot()["state"], error=error,
+                            errno=number if type(number) is int and 0 <= number <= 4095 else None)
 
     threading.Thread(target=write, name="gemini-cli-prompt", daemon=True).start()
+    return delivery
 
 
 @dataclass
@@ -743,7 +793,7 @@ class GeminiCliExecutor:
                 _RawResult(raw_responses=[]),
             )
 
-        _send_prompt(process, _escape_at_commands(prompt))
+        delivery = _send_prompt(process, _escape_at_commands(prompt))
         cancel_registration = register_process(process, _terminate_process_tree)
         reader = CliLineReader(process.stdout)
         output_parts: list[str] = []
@@ -946,6 +996,8 @@ class GeminiCliExecutor:
                 "Gemini CLI process failure %s",
                 json.dumps({
                     "operation": "gemini_exec",
+                    "notice_codes": _failure_notice_codes(text_lines),
+                    "input": {**delivery.snapshot(), "at": prompt.count("@"), "slash": prompt.startswith("/")},
                     "transition": "running_to_backend_failure",
                     "return_code": return_code,
                     "signal_number": -return_code if return_code < 0 else None,
