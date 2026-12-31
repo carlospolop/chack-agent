@@ -86,6 +86,13 @@ def test_configuration_notices_never_hide_the_cause(monkeypatch, caplog):
     _output, record = _run_cli(monkeypatch, caplog, [*notices, failure])
     assert f" cause={USAGE_LIMIT} thread_id=" in record
 
+    # A rejected model is a cause, not a notice, although its message also says "is deprecated".
+    caplog.clear()
+    retired = "The model gpt-x is deprecated and no longer available."
+    _output, record = _run_cli(monkeypatch, caplog, [
+        *notices, json.dumps({"type": "error", "message": retired}), "ERROR codex_core::session: stream closed"])
+    assert f" cause={retired} | ERROR codex_core::session: stream closed thread_id=" in record
+
     caplog.clear()
     _output, record = _run_cli(monkeypatch, caplog, notices[1:2])
     assert f" cause={notices[1]} thread_id=" in record

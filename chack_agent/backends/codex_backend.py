@@ -497,7 +497,8 @@ def _plain_output_line(line: str) -> bool:
 
 
 # Notices about the configuration, printed on every run whether or not it fails.
-_ADVISORY = re.compile(r"\bis deprecated\b|^Could not create otel exporter\b")
+_ADVISORY = re.compile(r"^`\[[\w.]+\][\w.]*` is deprecated\b|^Warning: -c/--config for \S+ is deprecated\b"
+                       r"|^Could not create otel exporter\b")
 
 
 def _failure_cause(error_messages: list[str], plain_lines: list[str], *, max_chars: int = 600) -> str:
