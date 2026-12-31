@@ -9,7 +9,7 @@
 
 ## Pull requests
 
-- **Change `master` only through a pull request** from a branch of this repository. The [Final quality PR agent](.github/workflows/pr-review.yml) reviews each one, alone merges it, and explains each merge or close in a comment. Watch your PR until it is merged or closed; after a close, fix what the comment names, push and reopen it. The scheduled pricing and model-list workflows push their generated files directly.
+- **Change `master` only through a pull request** from a branch of this repository. The [Final quality PR agent](.github/workflows/pr-review.yml) reviews each one when its build ends, alone merges it, and explains each merge or close in a comment. Watch your PR until it is merged or closed; after a close, fix what the comment names, push and reopen it. The scheduled pricing and model-list workflows push their generated files directly.
 - **This repository is public.** Never put private Axcalon code, logs, customer data or credentials in a PR, commit or comment, and never add a self-hosted runner. Fork PRs are not reviewed automatically.
 - **Consumers install `master`.** A merge reaches Axcalon production at the next image build, so keep changes backward compatible.
 
