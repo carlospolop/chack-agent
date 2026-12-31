@@ -35,7 +35,15 @@ def _executor() -> CodexExecutor:
     return executor
 
 
-def _run_cli(monkeypatch, caplog, lines: list[str], *, level: int = logging.ERROR, executor=None):
+def _run_cli(
+    monkeypatch,
+    caplog,
+    lines: list[str],
+    *,
+    level: int = logging.ERROR,
+    executor=None,
+    allow_api_key_fallback: bool = False,
+):
     """Run the real Codex loop against a CLI that prints ``lines`` and exits 1; its record has ``level``."""
     executor = executor or _executor()
     script = f"import sys\nfor line in {lines!r}:\n    print(line, flush=True)\nsys.exit(1)\n"
@@ -44,7 +52,7 @@ def _run_cli(monkeypatch, caplog, lines: list[str], *, level: int = logging.ERRO
     monkeypatch.setattr(executor, "_write_codex_explicit_mcp_env", lambda _env: None)
     monkeypatch.setattr(codex_backend, "log_event", lambda *_a, **_kw: None)
     with caplog.at_level(logging.WARNING, logger=codex_backend._LOGGER.name):
-        output, _steps, _raw = executor._run_codex_once("hi", allow_api_key_fallback=False)
+        output, _steps, _raw = executor._run_codex_once("hi", allow_api_key_fallback=allow_api_key_fallback)
     [record] = [r for r in caplog.records if r.getMessage().startswith("Codex CLI failure")]
     assert record.levelno == level
     return output, record.getMessage()
@@ -104,6 +112,56 @@ def test_failure_without_any_cause_says_so(monkeypatch, caplog, lines):
 
     assert " cause=- " in record
     assert output.startswith("ERROR: Codex exec failed (exit=1).\n")
+
+
+def test_plain_cli_usage_limit_is_a_warning(monkeypatch, caplog):
+    _run_cli(monkeypatch, caplog, [USAGE_LIMIT], level=logging.WARNING)
+
+
+def test_only_the_last_plain_cli_failure_controls_retry_and_severity(monkeypatch, caplog):
+    executor = _executor()
+    executor._use_codex_access_token = True
+    executor._codex_access_token = "still-valid"
+    executor._fallback_openai_api_key = "sk-fallback"
+    monkeypatch.setattr(codex_backend, "rotate_environment_credentials", lambda *_a: {})
+
+    _run_cli(
+        monkeypatch,
+        caplog,
+        [USAGE_LIMIT, "stream disconnected before completion"],
+        executor=executor,
+        allow_api_key_fallback=True,
+    )
+
+    assert executor._use_codex_access_token
+
+
+def test_tool_output_cannot_disable_daybreak_or_make_a_crash_a_warning(monkeypatch, caplog):
+    executor = _executor()
+    executor._daybreak_program = "daybreak_blue"
+    executor._daybreak_fingerprint = "f" * 64
+    remembered = []
+    monkeypatch.setattr(
+        codex_backend.codex_daybreak,
+        "mark_unavailable",
+        lambda **kwargs: remembered.append(kwargs),
+    )
+    tool = {
+        "type": "item.completed",
+        "item": {
+            "id": "item_0",
+            "type": "mcp_tool_call",
+            "result": "Error: Daybreak is unavailable for this model.",
+        },
+    }
+
+    _run_cli(monkeypatch, caplog, [
+        json.dumps(tool),
+        json.dumps({"type": "turn.failed", "error": {"message": "stream disconnected before completion"}}),
+    ], executor=executor)
+
+    assert executor._daybreak_program == "daybreak_blue"
+    assert remembered == []
 
 
 def test_a_policy_refusal_is_a_warning_and_still_a_failed_run(monkeypatch, caplog):

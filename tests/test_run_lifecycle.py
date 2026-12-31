@@ -323,6 +323,12 @@ class _CompletedThenToolLimitedExecutor(_CompletedThenLimitedExecutor):
     limit_error = RuntimeError("Agent tool-call limit reached; finalize with completed work.")
 
 
+class _CompletedThenStuckExecutor(_CompletedThenLimitedExecutor):
+    limit_error = TimeoutError(
+        "Agent run exceeded max runtime and the execution thread did not stop in time."
+    )
+
+
 class _CompletedWithLiveCostExecutor:
     calls = 0
 
@@ -552,6 +558,12 @@ class _ToolLimitChack(Chack):
         return _CompletedThenToolLimitedExecutor()
 
 
+class _StuckLimitChack(Chack):
+    def _get_executor(self, *args, **kwargs):
+        del args, kwargs
+        return _CompletedThenStuckExecutor()
+
+
 class _LiveCostChack(Chack):
     def _get_executor(self, *args, **kwargs):
         del args, kwargs
@@ -709,6 +721,21 @@ def test_a_run_cancelled_before_its_resume_compaction_makes_no_model_call(isolat
         )
 
     assert executor.invocations == 0
+
+
+def test_completed_task_does_not_hide_a_stuck_worker(isolated_run_state, caplog):
+    with caplog.at_level("ERROR", logger="chack.agent"), pytest.raises(
+        TimeoutError, match="did not stop in time"
+    ):
+        _StuckLimitChack(_fallback_config()).run(
+            "completed-stuck",
+            "do work",
+            enable_self_critique=False,
+            require_task_steps_manager_init_first=False,
+        )
+
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Run failed")]
+    assert record.levelname == "ERROR"
 
 
 @pytest.mark.parametrize("agent_type", [_RuntimeLimitChack, _ToolLimitChack])

@@ -1,4 +1,5 @@
 from dataclasses import replace
+import errno
 
 import pytest
 
@@ -48,27 +49,29 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
     assert sum(e.cost_usd for e in events) > 0
 
 
-@pytest.mark.parametrize("message, level", [
-    ("Agent run exceeded max runtime (60 minutes).", "WARNING"),
-    ("You've hit your usage limit.", "WARNING"),
-    ("Agent run exceeded max runtime and the execution thread did not stop in time.", "ERROR"),
-    ("Agent run worker thread ended without returning a result.", "ERROR"),
-    ("Failed to parse usage limit configuration.", "ERROR"),
+@pytest.mark.parametrize("error, level", [
+    (TimeoutError("Agent run exceeded max runtime (60 minutes)."), "WARNING"),
+    (TimeoutError("You've hit your usage limit."), "WARNING"),
+    (TimeoutError("Agent run exceeded max runtime and the execution thread did not stop in time."), "ERROR"),
+    (TimeoutError("Agent run worker thread ended without returning a result."), "ERROR"),
+    (TimeoutError("Failed to parse usage limit configuration."), "ERROR"),
+    (RuntimeError("Failed to parse max runtime configuration."), "ERROR"),
+    (OSError(getattr(errno, "EDQUOT", errno.ENOSPC), "Disk quota exceeded"), "ERROR"),
 ])
-def test_a_run_ended_by_its_budget_or_the_provider_is_logged_as_a_warning(isolated_run_state, caplog, message, level):
+def test_a_run_ended_by_its_budget_or_the_provider_is_logged_as_a_warning(isolated_run_state, caplog, error, level):
     class Executor:
         def invoke(self, _payload, context=None):
-            raise TimeoutError(message)
+            raise error
 
     class FailingChack(_LiveCostChack):
         def _get_executor(self, *_args, **_kwargs):
             return Executor()
 
-    with caplog.at_level("WARNING", logger="chack.agent"), pytest.raises(TimeoutError, match="Agent run|usage limit"):
+    with caplog.at_level("WARNING", logger="chack.agent"), pytest.raises(type(error)):
         _run(FailingChack, _unlimited_config(), "failing")
     [record] = [r for r in caplog.records if r.getMessage().startswith("Run failed")]
     assert (record.levelname, bool(record.exc_info)) == (level, level == "ERROR")
-    assert f"TimeoutError: {message}" in record.getMessage()
+    assert f"{type(error).__name__}: {error}" in record.getMessage()
 
 
 def test_a_failing_observer_never_breaks_the_run(isolated_run_state):

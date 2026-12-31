@@ -5,6 +5,14 @@ them. The caller still receives the same failed result or exception.
 """
 from __future__ import annotations
 
+import errno
+
+_LOCAL_STORAGE_ERRNOS = {
+    value
+    for value in (getattr(errno, "EDQUOT", None), getattr(errno, "ENOSPC", None))
+    if value is not None
+}
+
 _PROVIDER_DECISIONS = (
     # The provider's policy refused the request.
     "content was flagged for possible cybersecurity risk",
@@ -44,5 +52,8 @@ def is_provider_decision(error: object) -> bool:
     Pass the error that ended the run, never captured output: a tool result can
     mention any of these phrases.
     """
+    # Local storage exhaustion is a Chack/setup defect, not provider quota.
+    if isinstance(error, OSError) and error.errno in _LOCAL_STORAGE_ERRNOS:
+        return False
     text = str(error or "").casefold()
     return any(phrase in text for phrase in _PROVIDER_DECISIONS)
