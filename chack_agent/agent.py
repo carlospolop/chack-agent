@@ -29,6 +29,9 @@ from .backends.cli_process import pin_exec_cwd
 from .run_model import RunModel, executor_run_model, run_model_for_config, tag_executor
 from .env_utils import export_env
 from .backends import build_executor
+from .backends.invocation_limits import (
+    effective_turn_limit, invoke_with_turn_override, supports_turn_override, validate_turn_override,
+)
 from .long_term_memory import (
     build_long_term_memory,
     format_messages,
@@ -1676,6 +1679,12 @@ class Chack:
         prefix = f"{session_id}:"
         return any(key.startswith(prefix) for key in self._executors)
 
+    def supports_turn_budget_override(self, session_id: str) -> bool:
+        """Whether every cached executor for this session implements a native ceiling."""
+        prefix = f"{session_id}:"
+        executors = [value for key, value in self._executors.items() if key.startswith(prefix)]
+        return bool(executors) and all(supports_turn_override(value) for value in executors)
+
     def _prepare_session_for_run(self, session_id: str) -> Optional[str]:
         """Rotate an expired native conversation before accepting the next run."""
         now = time.time()
@@ -1806,6 +1815,7 @@ class Chack:
         *,
         min_tools_used_override: Optional[int] = None,
         max_tools_used_override: Optional[int] = None,
+        max_turns_override: Optional[int] = None,
         required_tool_names: Optional[Sequence[str] | str] = None,
         required_tool_call_attempts: Optional[int] = None,
         enable_self_critique: Optional[bool] = None,
@@ -1832,6 +1842,7 @@ class Chack:
             text,
             min_tools_used_override=min_tools_used_override,
             max_tools_used_override=max_tools_used_override,
+            max_turns_override=max_turns_override,
             required_tool_names=required_tool_names,
             required_tool_call_attempts=required_tool_call_attempts,
             enable_self_critique=enable_self_critique,
@@ -1861,6 +1872,7 @@ class Chack:
         *,
         min_tools_used_override: Optional[int] = None,
         max_tools_used_override: Optional[int] = None,
+        max_turns_override: Optional[int] = None,
         required_tool_names: Optional[Sequence[str] | str] = None,
         required_tool_call_attempts: Optional[int] = None,
         enable_self_critique: Optional[bool] = None,
@@ -1890,6 +1902,12 @@ class Chack:
         executor configuration for a session/cache key remains authoritative
         until that session is reset.
 
+        ``max_turns_override`` is a positive per-backend-invocation ceiling,
+        including invocations made by existing repair/retry policies. It also
+        applies to a reused executor and never widens its configured limit.
+        Unsupported native CLIs reject an explicit ceiling before model work;
+        ``supports_turn_budget_override`` checks an existing session.
+
         ``output_validator`` receives the final answer and returns why it is
         unusable ("" when accepted, or raises). A final answer that fails it or
         the output schema is sent back to the same session with that error for
@@ -1905,6 +1923,8 @@ class Chack:
         # after construction (provider profiles, failover); resolve it now so
         # every run uses the alias's current model and a valid effort.
         self.config = resolve_config_aliases(self.config)
+        max_turns_override = validate_turn_override(max_turns_override)
+        run_turn_limit = effective_turn_limit(int(self.config.session.max_turns or 0), max_turns_override)
         run_model = run_model_for_config(self.config)
         self.run_model = run_model
         log_token = set_log_context(
@@ -2044,7 +2064,7 @@ class Chack:
                 task_session_id=telemetry_task_session_id,
                 internal_task_session_id=task_session_id,
                 usage_session_id=str(usage_session_id or "").strip(),
-                max_turns=int(self.config.session.max_turns or 0),
+                max_turns=run_turn_limit,
                 max_runtime_minutes=max_runtime_minutes,
                 max_cost_usd=max_cost_usd,
                 memory_max_messages=int(self.config.session.memory_max_messages or 0),
@@ -2105,7 +2125,7 @@ class Chack:
                     "max_tools": max_tools_used,
                     "required_tools": configured_required_tool_names,
                     "required_tool_call_attempts": configured_required_tool_attempts,
-                    "max_turns": int(self.config.session.max_turns or 0),
+                    "max_turns": run_turn_limit,
                     "self_critique_enabled": bool(enable_self_critique),
                     "self_critique_rounds": int(self_critique_rounds),
                     "require_task_steps_manager_init_first": bool(require_task_steps_manager_init_first),
@@ -2401,7 +2421,7 @@ class Chack:
                     if max_cost_usd > 0.0:
                         remaining_cost_usd = max(0.0, max_cost_usd - estimated_cost_spent)
                     update_log_context(
-                        max_turns=int(self.config.session.max_turns or 0),
+                        max_turns=run_turn_limit,
                         max_runtime_minutes=max_runtime_minutes,
                         max_cost_usd=max_cost_usd,
                         memory_max_messages=int(self.config.session.memory_max_messages or 0),
@@ -2478,7 +2498,10 @@ class Chack:
                             if bw:
                                 prompt_to_send = current_prompt + bw
                         try:
-                            return executor.invoke({"input": prompt_to_send}, context=context)
+                            return invoke_with_turn_override(
+                                executor, {"input": prompt_to_send}, context=context,
+                                max_turns_override=run_turn_limit if max_turns_override is not None else None,
+                            )
                         except Exception as exc:
                             if MaxTurnsExceeded is not None and isinstance(exc, MaxTurnsExceeded):
                                 return {
@@ -3352,7 +3375,7 @@ class Chack:
 
             run1_steps = len(run1_all_steps)
             run2_steps = len(run2_all_steps)
-            max_turns = int(self.config.session.max_turns or 0)
+            max_turns = run_turn_limit
             tool_counts_text = self._format_tool_counts(tool_counts)
             suffix = (
                 f"\n\n🔁 {run1_steps}/{run2_steps}/{max_turns} | 🧰 {run1_tools_used}/{run2_tools_used} | 💲 {cost_text}\n"
@@ -3547,7 +3570,7 @@ class Chack:
                         tools_used=0,
                         task_session_id=telemetry_task_session_id or task_session_id,
                         nested_usage_by_model={},
-                        max_turns=int(self.config.session.max_turns or 0),
+                        max_turns=run_turn_limit,
                         total_cost=(
                             read_live_cost(task_session_id)
                             or float(locals().get("estimated_cost_spent", 0.0) or 0.0)

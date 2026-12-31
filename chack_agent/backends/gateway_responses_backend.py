@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .invocation_limits import scoped_turn_override
+
 import inspect
 import asyncio
 import copy
@@ -779,6 +781,7 @@ class AgentsExecutor:
     _chain_responses: bool = True
     _chain_route: tuple[str, str] = ("", "")
 
+    @scoped_turn_override("max_turns")
     def invoke(self, payload: dict[str, Any], context: Any = None) -> dict[str, Any]:
         user_input = payload.get("input", "")
         self._maybe_summarize_for_next_turn(input_tokens=0)

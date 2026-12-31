@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .invocation_limits import scoped_turn_override
+
 import hashlib
 import json
 import logging
@@ -528,6 +530,7 @@ class ClaudeCodeExecutor:
             return True
         return bool(names) if isinstance(names, list) else True
 
+    @scoped_turn_override("_max_turns")
     def invoke(self, payload: dict[str, Any], context: Any = None) -> dict[str, Any]:
         del context
         user_input = str(payload.get("input", "") or "")

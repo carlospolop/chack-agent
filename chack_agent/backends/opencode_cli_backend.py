@@ -18,6 +18,8 @@ Later invocations resume the same opencode session.
 
 from __future__ import annotations
 
+from .invocation_limits import scoped_turn_override
+
 import functools
 import inspect
 import json
@@ -410,6 +412,7 @@ class OpencodeCliExecutor:
     def suppress_system_prompt_for_next_invocation(self) -> None:
         self._prompt_only_next_invocation = True
 
+    @scoped_turn_override("_max_turns")
     def invoke(self, payload: dict[str, Any], context: Any = None) -> dict[str, Any]:
         del context
         user_input = str(payload.get("input", "") or "")

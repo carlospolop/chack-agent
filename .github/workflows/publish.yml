@@ -64,3 +64,4 @@ jobs:
           tests/test_codex_runtime_cleanup.py
           tests/test_windows_backend_process_cleanup.py
           tests/test_claude_code_schema.py
+          tests/test_run_turn_budget_override.py
