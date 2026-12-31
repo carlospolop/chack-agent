@@ -197,3 +197,53 @@ def test_api_runner_receives_the_scoped_turn_ceiling_and_prior_limit(backend):
     for limit in (None, 6, None):
         assert invoke_with_turn_override(executor, {"input": "Answer"}, max_turns_override=limit)["output"] == "done"
     assert observed == [180, 6, 180]
+
+
+@pytest.mark.parametrize("configured,override,effective", [(1, 6, 1), (10, 6, 6), (10, 1, 1), (1, None, 1)])
+@pytest.mark.parametrize("persistent", [False, True])
+def test_claude_exhaustion_never_widens_a_stricter_limit(
+    monkeypatch, tmp_path, configured, override, effective, persistent,
+):
+    from test_claude_code_schema import _fake_claude, _ANSWER, _TURN_LIMIT, _turn_budget
+    monkeypatch.setattr("chack_agent.backends.claude_code_backend._claude_supported_effort_levels",
+                        lambda _path: frozenset({"high"}))
+    terminal = _TURN_LIMIT if persistent else _ANSWER
+    executor, calls = _fake_claude(monkeypatch, tmp_path,
+                                  [_ANSWER, _TURN_LIMIT, terminal, _ANSWER])
+    executor._max_turns = configured
+    invoke_with_turn_override(executor, {"input": "Successful correction"}, max_turns_override=override)
+    result = invoke_with_turn_override(executor, {"input": "Exhausted correction"}, max_turns_override=override)
+    invoke_with_turn_override(executor, {"input": "Ordinary continuation"})
+    assert [_turn_budget(argv) for argv in calls] == [effective, effective, min(2, effective), configured]
+    assert (result["output"].startswith("ERROR:")) == persistent
+    if persistent:
+        assert "error_max_turns" in result["output"]
+    assert all(argv[argv.index("--resume") + 1] == "session-1" for argv in calls[1:])
+    assert executor._max_turns == configured
+    assert executor._turn_budget_override == 0
+
+
+def test_claude_interrupted_final_answer_restores_both_budgets(monkeypatch, tmp_path):
+    from test_claude_code_schema import _fake_claude, _ANSWER, _TURN_LIMIT, _turn_budget
+    from chack_agent.backends.final_answer import FINAL_ANSWER_PROMPT
+    monkeypatch.setattr("chack_agent.backends.claude_code_backend._claude_supported_effort_levels",
+                        lambda _path: frozenset({"high"}))
+    executor, calls = _fake_claude(monkeypatch, tmp_path, [_TURN_LIMIT, _ANSWER])
+    executor._max_turns = 1
+    executor._turn_budget_override = 1
+    run = executor._run_claude
+
+    def interrupted(prompt):
+        if prompt == FINAL_ANSWER_PROMPT:
+            assert executor._turn_budget_override == 1
+            raise RuntimeError("synthetic final-answer interruption")
+        return run(prompt)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(executor, "_run_claude", interrupted)
+        with pytest.raises(RuntimeError, match="synthetic final-answer interruption"):
+            invoke_with_turn_override(executor, {"input": "Exhaust"}, max_turns_override=6)
+    assert executor._max_turns == 1
+    assert executor._turn_budget_override == 1
+    assert invoke_with_turn_override(executor, {"input": "Continue"})["output"] == "final answer"
+    assert [_turn_budget(argv) for argv in calls] == [1, 1]
