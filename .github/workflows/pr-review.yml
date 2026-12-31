@@ -1,11 +1,11 @@
 name: Final quality PR
-run-name: Final quality review ${{ inputs.pr || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }} @ ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || inputs.trusted_head || 'dispatch' }}
+run-name: Final quality review ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }} @ ${{ github.event.workflow_run.head_sha || inputs.trusted_head || 'dispatch' }}
 
 # Merges, repairs or closes each PR opened from a branch of this repository. This repository is public:
 # forks never start a job that holds secrets, and no job uses a self-hosted runner.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+  # GitHub blocks pull_request_target on public repositories, so each review starts when the PR build ends.
+  # The hourly sweep picks up a PR whose description changed without a new build.
   workflow_run:
     workflows: [Build chack-agent]
     types: [completed]
@@ -30,15 +30,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: final-quality-pr-${{ inputs.pr || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  group: final-quality-pr-${{ inputs.pr || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   review:
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request_target'
-      && github.event.pull_request.head.repo.full_name == github.repository)
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
       && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -80,7 +78,7 @@ jobs:
           phase: review
           authors: carlospolop
           trusted-head: ${{ inputs.trusted_head || '' }}
-          pr: ${{ inputs.pr || github.event.pull_request.number }}
+          pr: ${{ inputs.pr }}
           github-token: ${{ github.token }}
           codex-token: ${{ secrets.CODEX_ACCESS_TOKEN }}
           app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
