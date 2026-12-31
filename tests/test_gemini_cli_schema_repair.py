@@ -64,6 +64,9 @@ FAKE_GEMINI = textwrap.dedent(
         events.insert(-1, {"type": "error", "severity": "warning", "message": "Loop detected, stopping execution"})
     for event in events:
         print(json.dumps(event), flush=True)
+    if run.get("signal"):
+        import signal
+        os.kill(os.getpid(), run["signal"])
     sys.exit(run.get("exit", 0))
     """
 )
@@ -517,3 +520,56 @@ def test_cache_boundary_keeps_the_complete_user_message_and_schema(fake_gemini):
     assert prompt.split("### OUTPUT CONTRACT")[0].rstrip() == "shared text\ntask text"
     schema, _ = json.JSONDecoder().raw_decode(prompt.split("Schema:\n", 1)[1])
     assert schema == SCHEMA
+
+
+@pytest.mark.parametrize("exit_code", [143, -15, 1])
+def test_failed_cli_records_bounded_state_without_stream_content(fake_gemini, caplog, exit_code):
+    secret = "customer-and-credential-content-not-for-diagnostics"
+    failed = {
+        "stderr": ["Warning: 256-color support not detected.", secret],
+        "exit": exit_code,
+        "events": [
+            {"type": "init", "session_id": "gem-test"},
+            {"type": "message", "role": "user", "content": secret * 1000},
+            {"type": "tool_use", "tool_id": "pending", "tool_name": "exec", "parameters": {"command": secret}},
+            {"type": "error", "severity": "warning", "message": "Loop detected"},
+            {"type": secret, "message": secret},
+        ],
+    }
+    # Python's sys.exit(-15) is 241, not a POSIX signal. Have the harmless
+    # fixture signal only itself to exercise Popen's negative return code.
+    if exit_code < 0:
+        failed["signal"] = -exit_code
+    fake_gemini.script([failed])
+    with caplog.at_level("ERROR", logger="chack.gemini_cli_backend"):
+        result = _executor().invoke({"input": secret})
+    records = [r for r in caplog.records if r.message.startswith("Gemini CLI process failure ")]
+    assert len(records) == 1
+    state = json.loads(records[0].message.split("failure ", 1)[1])
+    assert state["return_code"] == exit_code
+    assert state["operation"] == "gemini_exec"
+    assert state["transition"] == "running_to_backend_failure"
+    assert state["timeout_seconds"] > 0
+    assert state["elapsed_seconds"] >= 0
+    assert state["prompt_chars"] >= len(secret)
+    assert state["turn_limit"] == fake_gemini.turn_budgets[0]
+    assert state["pending_tools"] == 1
+    assert state["completed_tools"] == 0
+    assert state["event_counts"]["other"] == 1
+    assert state["last_event"] == "other"
+    assert state["plain_lines"] == 2
+    assert state["output_chars"] > 1000
+    assert state["signal_number"] == (15 if exit_code == -15 else None)
+    assert state["shell_signal_hint"] == (15 if exit_code == 143 else None)
+    assert secret not in records[0].message
+    assert len(records[0].message) < 1500
+    assert result["output"].startswith(f"ERROR: Gemini exec failed (exit={exit_code})")
+    assert secret in result["output"]  # Existing refusal/error classification remains intact.
+    assert len(fake_gemini.calls) == 1  # Diagnostics must not add retries.
+
+
+def test_successful_cli_does_not_emit_failure_diagnostic(fake_gemini, caplog):
+    fake_gemini.script([_run(json.dumps(VALID))])
+    result = _executor().invoke({"input": "Synthetic successful task"})
+    assert json.loads(result["output"]) == VALID
+    assert not any(r.message.startswith("Gemini CLI process failure ") for r in caplog.records)

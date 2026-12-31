@@ -664,6 +664,7 @@ class GeminiCliExecutor:
         self, prompt: str, *, timeout_seconds: int, relay: GeminiGatewayRelay | None = None
     ) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
         self._ensure_gemini_home_and_config()
+        resumed = bool(self._gemini_session_id)
         command = self._build_command()
         env = self._build_env()
         if relay is not None:
@@ -730,6 +731,12 @@ class GeminiCliExecutor:
         # that ends without an answer.
         cli_notices: list[str] = []
         ignored_events: dict[str, int] = {}
+        # Diagnostic keys are fixed: stream event names and payloads are untrusted.
+        event_counts = dict.fromkeys(
+            ("init", "message", "tool_use", "tool_result", "error", "result", "other"), 0
+        )
+        last_event = None
+        output_chars = 0
 
         try:
             while True:
@@ -754,6 +761,7 @@ class GeminiCliExecutor:
                     break
 
                 line = str(raw_line).rstrip("\n")
+                output_chars += len(line)
                 if line:
                     raw_lines.append(line)
                 event = self._parse_event_line(line)
@@ -763,6 +771,8 @@ class GeminiCliExecutor:
                     continue
 
                 event_type = str(event.get("type") or "").strip()
+                last_event = event_type if event_type in event_counts else "other"
+                event_counts[last_event] += 1
                 if (
                     time_to_first_token_seconds is None
                     and event_type != "init"
@@ -899,6 +909,33 @@ class GeminiCliExecutor:
             # Cancelled while the loop waited: the cancel stopped the CLI itself.
             return GEMINI_CANCELLED_OUTPUT, steps, _RawResult(raw_responses=raw_responses)
         if return_code != 0:
+            # A subprocess exit has no Python traceback. Record its observable
+            # state, not the prompt/tool transcript that otherwise precedes the
+            # useful information in callers' truncated error messages. 143 can
+            # mean a wrapper observed SIGTERM, but is not proof of its sender.
+            _LOGGER.error(
+                "Gemini CLI process failure %s",
+                json.dumps({
+                    "operation": "gemini_exec",
+                    "transition": "running_to_backend_failure",
+                    "return_code": return_code,
+                    "signal_number": -return_code if return_code < 0 else None,
+                    "shell_signal_hint": return_code - 128 if 129 <= return_code <= 192 else None,
+                    "elapsed_seconds": round(time.monotonic() - started_at, 3),
+                    "timeout_seconds": timeout_seconds,
+                    "turn_limit": self._turn_budget_override or self._run_turns() or -1,
+                    "resumed": resumed,
+                    "gateway_relay": relay is not None,
+                    "prompt_chars": len(prompt),
+                    "output_chars": output_chars,
+                    "plain_lines": len(text_lines),
+                    "event_counts": event_counts,
+                    "last_event": last_event,
+                    "completed_tools": len(steps),
+                    "pending_tools": len(tool_calls),
+                    "usage_records": len(raw_responses),
+                }, separators=(",", ":")),
+            )
             details = "\n".join(raw_lines).strip() or "No output captured."
             return (
                 f"ERROR: Gemini exec failed (exit={return_code}). {details}",
