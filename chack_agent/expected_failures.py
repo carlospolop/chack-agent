@@ -11,12 +11,29 @@ _PROVIDER_DECISIONS = (
     "trusted access for cyber",
     "cybersecurity safety policy",
     "safeguards flagged this message",
-    # The account or model has no capacity left.
-    "usage limit",
-    "session limit",
+    # The account or model has no capacity left. Keep the limit phrases in
+    # decision form so an internal error about parsing a limit stays an error.
+    "hit your usage limit",
+    "hit the usage limit",
+    "reached your usage limit",
+    "exceeded your usage limit",
+    "usage limit reached",
+    "usage limit exceeded",
+    "usage limit has been reached",
+    "hit your session limit",
+    "hit the session limit",
+    "reached your session limit",
+    "exceeded your session limit",
+    "session limit reached",
+    "session limit exceeded",
+    "session limit has been reached",
     "hit your limit",
     "quota exceeded",
-    "credit balance",
+    "credit balance is low",
+    "credit balance is too low",
+    "insufficient credit balance",
+    "credit balance depleted",
+    "credit balance exhausted",
     "selected model is at capacity",
 )
 

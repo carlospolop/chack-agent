@@ -53,6 +53,7 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
     ("You've hit your usage limit.", "WARNING"),
     ("Agent run exceeded max runtime and the execution thread did not stop in time.", "ERROR"),
     ("Agent run worker thread ended without returning a result.", "ERROR"),
+    ("Failed to parse usage limit configuration.", "ERROR"),
 ])
 def test_a_run_ended_by_its_budget_or_the_provider_is_logged_as_a_warning(isolated_run_state, caplog, message, level):
     class Executor:

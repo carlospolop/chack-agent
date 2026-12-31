@@ -35,9 +35,9 @@ def _executor() -> CodexExecutor:
     return executor
 
 
-def _run_cli(monkeypatch, caplog, lines: list[str], *, level: int = logging.ERROR):
+def _run_cli(monkeypatch, caplog, lines: list[str], *, level: int = logging.ERROR, executor=None):
     """Run the real Codex loop against a CLI that prints ``lines`` and exits 1; its record has ``level``."""
-    executor = _executor()
+    executor = executor or _executor()
     script = f"import sys\nfor line in {lines!r}:\n    print(line, flush=True)\nsys.exit(1)\n"
     monkeypatch.setattr(executor, "_build_command", lambda: [sys.executable, "-u", "-c", script])
     monkeypatch.setattr(executor, "_build_env", lambda: os.environ.copy())
@@ -117,12 +117,19 @@ def test_a_policy_refusal_is_a_warning_and_still_a_failed_run(monkeypatch, caplo
 
 
 def test_a_crash_after_output_that_mentions_a_usage_limit_is_an_error(monkeypatch, caplog):
+    executor = _executor()
+    executor._use_codex_access_token = True
+    executor._codex_access_token = "still-valid"
+    executor._fallback_openai_api_key = "sk-fallback"
+    monkeypatch.setattr(codex_backend, "rotate_environment_credentials", lambda *_a: {})
     tool = {"type": "item.completed", "item": {"id": "item_0", "type": "mcp_tool_call", "result": USAGE_LIMIT}}
     _run_cli(monkeypatch, caplog, [
         json.dumps(tool),
         json.dumps({"type": "error", "message": USAGE_LIMIT}),
         json.dumps({"type": "turn.failed", "error": {"message": "stream disconnected before completion"}}),
-    ])
+    ], executor=executor)
+
+    assert executor._use_codex_access_token
 
 
 def test_a_failure_retried_with_another_credential_is_a_warning_and_a_final_one_an_error(monkeypatch, caplog):

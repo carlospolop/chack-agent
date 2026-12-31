@@ -2126,6 +2126,7 @@ class CodexExecutor:
         combined_output_lines: list[str] = []
         error_messages: list[str] = []
         terminal_error = ""
+        turn_failed = False
         plain_output_lines: list[str] = []
         started_at = time.monotonic()
         started_wall = time.time()
@@ -2321,12 +2322,14 @@ class CodexExecutor:
                 message = str(event.get("message", "") or "").strip()
                 if message:
                     error_messages.append(message)
-                    terminal_error = message
+                    if not turn_failed:
+                        terminal_error = message
                 continue
 
             if event_type == "turn.failed":
                 failure = event.get("error")
                 message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
+                turn_failed = True
                 terminal_error = message or terminal_error
                 if message and message not in error_messages:
                     error_messages.append(message)
@@ -2462,7 +2465,9 @@ class CodexExecutor:
             cause = _failure_cause(error_messages, plain_output_lines)
             output = f"ERROR: Codex exec failed (exit={return_code}){': ' + cause if cause else '.'}\n{details}"
             thread_id = self._thread_id or ""  # A credential change starts a new thread.
-            retry_fallback = self._prepare_failure_retry(details, output, allow_api_key_fallback)
+            retry_fallback = self._prepare_failure_retry(
+                details, terminal_error or "\n".join(plain_output_lines), allow_api_key_fallback
+            )
             self._log_codex_failure(
                 "codex_exec_failed",
                 command=command,
@@ -2510,7 +2515,9 @@ class CodexExecutor:
             )
             output = f"ERROR: Codex exec produced no usable response.\n{details}"
             thread_id = self._thread_id or ""  # A credential change starts a new thread.
-            retry_fallback = self._prepare_failure_retry(details, output, allow_api_key_fallback)
+            retry_fallback = self._prepare_failure_retry(
+                details, terminal_error or "\n".join(plain_output_lines), allow_api_key_fallback
+            )
             self._log_codex_failure(
                 "codex_no_usable_response",
                 command=command,
@@ -2534,7 +2541,7 @@ class CodexExecutor:
             ),
         )
 
-    def _prepare_failure_retry(self, details: str, output: str, allow_api_key_fallback: bool) -> bool | None:
+    def _prepare_failure_retry(self, details: str, failure_error: str, allow_api_key_fallback: bool) -> bool | None:
         """Change what made a failed run fail, when it can be changed.
 
         Returns the ``allow_api_key_fallback`` to run again with, or ``None``
@@ -2546,7 +2553,7 @@ class CodexExecutor:
             return None
         if not self._use_codex_access_token:
             return None
-        if not self._looks_like_auth_failure(output):
+        if not self._looks_like_auth_failure(failure_error):
             return None
 
         rotated = rotate_environment_credentials("codex", self._codex_access_token)
