@@ -137,6 +137,28 @@ def test_only_the_last_failure_printed_controls_retry_and_severity(monkeypatch, 
     assert executor._use_codex_access_token
 
 
+def test_empty_turn_failed_does_not_hide_a_later_plain_failure(monkeypatch, caplog):
+    executor = _executor()
+    executor._use_codex_access_token = True
+    executor._codex_access_token = "still-valid"
+    executor._fallback_openai_api_key = "sk-fallback"
+    monkeypatch.setattr(codex_backend, "rotate_environment_credentials", lambda *_a: {})
+
+    _run_cli(
+        monkeypatch,
+        caplog,
+        [
+            json.dumps({"type": "error", "message": USAGE_LIMIT}),
+            json.dumps({"type": "turn.failed", "error": {}}),
+            "stream disconnected before completion",
+        ],
+        executor=executor,
+        allow_api_key_fallback=True,
+    )
+
+    assert executor._use_codex_access_token
+
+
 def test_tool_output_cannot_disable_daybreak_or_make_a_crash_a_warning(monkeypatch, caplog):
     executor = _executor()
     executor._daybreak_program = "daybreak_blue"

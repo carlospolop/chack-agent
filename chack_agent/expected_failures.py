@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from openai import APIStatusError
+
 _LIMIT = r"(?:(?:usage|session|weekly) )?limit"
 # Each alternative is the opening sentence of a provider message, matched from
 # the start of the error up to the end of that sentence. An internal error that
@@ -39,7 +41,11 @@ def _provider_message(error: object, *, trusted_text: bool) -> str:
     if getattr(error, "_chack_provider_decision", False):
         return str(error or "").strip()
     body = getattr(error, "body", None)
-    if isinstance(body, dict) and getattr(error, "response", None) is not None:
+    if (
+        isinstance(error, APIStatusError)
+        and isinstance(body, dict)
+        and getattr(error, "response", None) is not None
+    ):
         nested = body.get("error")
         message = (nested if isinstance(nested, dict) else body).get("message")
         if isinstance(message, str) and message.strip():

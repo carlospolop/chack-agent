@@ -2332,10 +2332,11 @@ class CodexExecutor:
             if event_type == "turn.failed":
                 failure = event.get("error")
                 message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
-                turn_failed = True
-                terminal_error = message or terminal_error
-                if message and message not in error_messages:
-                    error_messages.append(message)
+                if message:
+                    turn_failed = True
+                    terminal_error = message
+                    if message not in error_messages:
+                        error_messages.append(message)
                 continue
 
             if event_type in {"item.started", "item.updated", "item.completed"}:

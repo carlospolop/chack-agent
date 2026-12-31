@@ -26,6 +26,15 @@ class _ProviderError(RuntimeError):
         self.body = {"message": message}
 
 
+class _ResponseShapedLocalError(RuntimeError):
+    """A local error that happens to expose response-like diagnostic fields."""
+
+    def __init__(self):
+        super().__init__("Local adapter crashed.")
+        self.response = object()
+        self.body = {"message": "Quota exceeded."}
+
+
 def _provider_status_error(message):
     response = httpx.Response(429, request=httpx.Request("POST", "https://provider.test/v1/responses"))
     return openai.RateLimitError(
@@ -80,6 +89,7 @@ def test_usage_of_a_run_that_fails_is_still_observed(isolated_run_state):
     (ProviderContentFilterError(), "WARNING"),
     (_provider_status_error("You exceeded your current quota, please check your plan and billing details."), "WARNING"),
     (_provider_status_error("Failed to parse your usage limit reached filter."), "ERROR"),
+    (_ResponseShapedLocalError(), "ERROR"),
     (ValueError("Quota exceeded."), "ERROR"),
     (RuntimeError("This content was flagged for possible cybersecurity risk. Handler crashed."), "ERROR"),
     (TimeoutError("Agent run exceeded max runtime and the execution thread did not stop in time."), "ERROR"),
