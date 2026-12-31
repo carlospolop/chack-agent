@@ -78,6 +78,19 @@ def test_cli_stderr_is_the_cause_when_no_error_event_came(monkeypatch, caplog):
     assert "MCP servers failed to initialize" in output.splitlines()[0]
 
 
+def test_configuration_notices_never_hide_the_cause(monkeypatch, caplog):
+    notices = [json.dumps({"type": "item.completed", "item": {"id": "i", "type": "error", "message": "`[features].multi_agent` is deprecated. " + "x" * 300}}),
+               "Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.",
+               "Could not create otel exporter: failed to build OTLP metrics exporter"]
+    failure = json.dumps({"type": "turn.failed", "error": {"message": USAGE_LIMIT}})
+    _output, record = _run_cli(monkeypatch, caplog, [*notices, failure])
+    assert f" cause={USAGE_LIMIT} thread_id=" in record
+
+    caplog.clear()
+    _output, record = _run_cli(monkeypatch, caplog, notices[1:2])
+    assert f" cause={notices[1]} thread_id=" in record
+
+
 @pytest.mark.parametrize("lines", [[], NODE_NOTICE])
 def test_failure_without_any_cause_says_so(monkeypatch, caplog, lines):
     output, record = _run_cli(monkeypatch, caplog, lines)

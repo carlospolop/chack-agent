@@ -496,15 +496,20 @@ def _plain_output_line(line: str) -> bool:
     return bool(text) and not text.startswith("{") and not _NODE_NOTICE.match(text)
 
 
+# Notices about the configuration, printed on every run whether or not it fails.
+_ADVISORY = re.compile(r"\bis deprecated\b|^Could not create otel exporter\b")
+
+
 def _failure_cause(error_messages: list[str], plain_lines: list[str], *, max_chars: int = 600) -> str:
     """One line naming why a Codex run failed: the provider's error events first, then the CLI's own stderr lines,
-    each once. Empty when Codex printed neither."""
+    each once. Configuration notices appear only when nothing else was printed. Empty when Codex printed neither."""
     seen: list[str] = []
     for message in [*error_messages, *plain_lines]:
         text = " ".join(str(message or "").split())
         if text and text not in seen:
             seen.append(text)
-    return _preview_text(" | ".join(seen), max_chars=max_chars)
+    causes = [text for text in seen if not _ADVISORY.search(text)]
+    return _preview_text(" | ".join(causes or seen), max_chars=max_chars)
 
 
 def _single_line(text: str) -> str:
