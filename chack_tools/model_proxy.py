@@ -160,6 +160,8 @@ class ModelRouter:
                           *_names(environ.get("NAXUS_PROXY_TARGET_HOSTS")))
         self._proxy_auth = _proxy_auth
         self._active = 0
+        self._handlers = set()
+        self._closing = False
         self.stats = dict(relay_connections=0, fallback_connections=0, relay_sent_bytes=0, relay_received_bytes=0)
         self._loop = None
         self._server = None
@@ -180,7 +182,7 @@ class ModelRouter:
         async def serve():
             self._loop = asyncio.get_running_loop()
             try:
-                self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=1_048_576)
+                self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0, limit=1_048_576)
             except Exception as error:
                 self._error = error
                 return
@@ -201,8 +203,28 @@ class ModelRouter:
 
     def close(self):
         if self._loop and self._server and not self._loop.is_closed():
-            self._loop.call_soon_threadsafe(self._server.close)
+            self._loop.call_soon_threadsafe(self._stop)
             self._thread.join(timeout=3)
+
+    def _stop(self):
+        # Run on the router loop; closing the listener alone waits for active
+        # connections on Python 3.12+, so asyncio.run cannot cancel them for us.
+        if self._closing:
+            return
+        self._closing = True
+        self._server.close()
+        for task in tuple(self._handlers):
+            task.cancel()
+
+    async def _accept(self, reader, writer):
+        if self._closing:
+            writer.close()
+            return
+        # Disconnected stream protocols and asyncio do not retain pending tasks.
+        task = asyncio.current_task()
+        self._handlers.add(task)
+        task.add_done_callback(self._handlers.discard)
+        await self._handle(reader, writer)
 
     def _bypassed(self, host, port):
         return proxy_bypass_environment(f"{host}:{port}", {"no": self.no_proxy})

@@ -542,3 +542,152 @@ def test_process_exit_closes_cached_router_connections(connection_state):
                                text=True, timeout=15)
     assert completed.returncode == 0, completed.stderr
     assert "Task was destroyed but it is pending" not in completed.stderr
+
+
+@pytest.mark.parametrize("half_closed", [False, True])
+@pytest.mark.parametrize("finish", ["eof", "cancel", "reset"])
+def test_router_keeps_detached_tunnel_tasks_alive_until_completion(monkeypatch, half_closed, finish):
+    """A disconnected protocol must not let GC finalize a still-draining handler."""
+    import gc
+    import weakref
+
+    class Writer:
+        def __init__(self):
+            self.closed = False
+            self.data = bytearray()
+        def write(self, data):
+            self.data.extend(data)
+        async def drain(self):
+            pass
+        def can_write_eof(self):
+            return True
+        def write_eof(self):
+            pass
+        def close(self):
+            self.closed = True
+
+    async def run():
+        router = mp.ModelRouter({})
+        loop = asyncio.get_running_loop()
+        errors = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda loop, context: errors.append(context["message"]))
+        client_writer, upstream_writer = Writer(), Writer()
+        refs = []
+        async def tunnel(*args, **kwargs):
+            reader = asyncio.StreamReader()
+            refs.append(weakref.ref(reader))
+            return reader, upstream_writer
+        monkeypatch.setattr(mp, "_tunnel", tunnel)
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"CONNECT local.test:443 HTTP/1.1\r\n\r\n")
+        if half_closed:
+            reader.feed_eof()
+        refs.append(weakref.ref(reader))
+        # Exercise the callback actually registered with asyncio.start_server.
+        entrypoint = router._server._protocol_factory()._client_connected_cb
+        task = asyncio.create_task(entrypoint(reader, client_writer))
+        task_ref = weakref.ref(task)
+        del task, reader
+        try:
+            for _ in range(10):
+                await asyncio.sleep(0)
+            assert router._active == 1
+            assert client_writer.data.startswith(b"HTTP/1.1 200 ")
+            gc.collect()
+            assert task_ref() is not None, "GC destroyed a live tunnel handler"
+            assert not errors
+            upstream = refs[1]()
+            client = refs[0]()
+            if finish == "cancel":
+                task_ref().cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(asyncio.shield(task_ref()), timeout=1)
+            else:
+                if finish == "reset":
+                    upstream.set_exception(ConnectionResetError("synthetic disconnect"))
+                else:
+                    # A half-closed client still receives the final upstream response.
+                    upstream.feed_data(b"final-response")
+                    upstream.feed_eof()
+                    client.feed_eof()
+                await asyncio.wait_for(asyncio.shield(task_ref()), timeout=1)
+                if finish == "eof":
+                    assert client_writer.data.endswith(b"final-response")
+            assert len(refs) == 2, "an accepted tunnel must never be replayed"
+            assert client_writer.data.count(b"HTTP/1.1") == 1
+            assert client_writer.closed and upstream_writer.closed
+            assert router._active == 0
+            assert not router._handlers
+            del upstream, client
+            await asyncio.sleep(0)
+            gc.collect()
+            assert task_ref() is None, "completed handlers must not accumulate"
+            assert not errors
+            assert asyncio.all_tasks() == {asyncio.current_task()}, "bridge tasks leaked"
+        finally:
+            if task_ref() is not None and not task_ref().done():
+                task_ref().cancel()
+                await asyncio.gather(task_ref(), return_exceptions=True)
+            router.close()
+            loop.set_exception_handler(previous_handler)
+    asyncio.run(run())
+
+
+def test_router_close_drains_mixed_connections_and_is_repeatable():
+    """Real loopback connections exercise concurrent close and half-close draining."""
+    import time
+
+    for _ in range(2):
+        router = mp.ModelRouter({})
+        proxy = mp.urlsplit(router.url)
+        clients, remotes, closers = [], [], []
+        with socket.socket() as origin:
+            origin.bind(("127.0.0.1", 0))
+            origin.listen()
+            origin.settimeout(3)
+            port = origin.getsockname()[1]
+            try:
+                for index in range(4):
+                    client = socket.create_connection((proxy.hostname, proxy.port), timeout=3)
+                    clients.append(client)
+                    client.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n".encode())
+                    assert client.recv(4096).startswith(b"HTTP/1.1 200 ")
+                    remote, _ = origin.accept()
+                    remote.settimeout(3)
+                    remotes.append(remote)
+                    if index % 2:
+                        client.shutdown(socket.SHUT_WR)
+                        assert remote.recv(1) == b""
+                        remote.sendall(b"final-response")
+                        assert client.recv(4096) == b"final-response"
+                    partial = socket.create_connection((proxy.hostname, proxy.port), timeout=3)
+                    clients.append(partial)
+                    partial.sendall(b"CONNECT 127.0.0.1:")
+                deadline = time.monotonic() + 3
+                while router._active != 8 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                assert router._active == 8
+                barrier = threading.Barrier(3)
+                def close():
+                    barrier.wait(timeout=3)
+                    router.close()
+                closers = [threading.Thread(target=close) for _ in range(2)]
+                for thread in closers:
+                    thread.start()
+                barrier.wait(timeout=3)
+                for thread in closers:
+                    thread.join(timeout=5)
+                    assert not thread.is_alive()
+                assert not router._thread.is_alive()
+                assert router._active == 0
+                assert not router._handlers
+                for stream in clients + remotes:
+                    assert stream.recv(1) == b""
+                router.close()  # Closing an already stopped router is harmless too.
+            finally:
+                for stream in clients + remotes:
+                    stream.close()
+                for thread in closers:
+                    thread.join(timeout=5)
+                router.close()
