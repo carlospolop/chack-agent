@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from typing import Any, Callable
+from urllib.parse import unquote
 
 from agents.agent_output import AgentOutputSchemaBase, ensure_strict_json_schema
 from agents.exceptions import ModelBehaviorError
@@ -719,6 +720,37 @@ def _load_schema(schema: Any) -> dict[str, Any] | None:
     return schema if isinstance(schema, dict) and schema else None
 
 
+def _top_level_schema_fields(schema: dict[str, Any]) -> set[str]:
+    """Declared object fields, following local references and root compositions."""
+    root = schema
+    seen: set[int] = set()
+
+    def visit(node: Any) -> set[str]:
+        if not isinstance(node, dict) or id(node) in seen:
+            return set()
+        seen.add(id(node))
+        properties = node.get("properties")
+        fields = set(properties) if isinstance(properties, dict) else set()
+        reference = node.get("$ref")
+        if isinstance(reference, str) and (reference == "#" or reference.startswith("#/")):
+            target: Any = root
+            try:
+                for part in reference[2:].split("/") if reference != "#" else ():
+                    part = unquote(part).replace("~1", "/").replace("~0", "~")
+                    target = target[part]
+            except (KeyError, TypeError):
+                target = None
+            fields.update(visit(target))
+        for keyword in ("allOf", "anyOf", "oneOf"):
+            branches = node.get(keyword)
+            if isinstance(branches, list):
+                for branch in branches:
+                    fields.update(visit(branch))
+        return fields
+
+    return visit(schema)
+
+
 def validate_schema_output(
     output: str,
     schema: Any,
@@ -766,7 +798,7 @@ def validate_schema_output(
         # The only parsable value is a fragment of the answer; its schema
         # errors would send the model after fields it did write.
         return output, short_schema_error(broken)
-    fields = set(loaded.get("properties") or {})
+    fields = _top_level_schema_fields(loaded)
     if broken_answer is not None and fields and not any(
         isinstance(value, dict) and fields & set(value) for value in embedded
     ):
@@ -856,8 +888,8 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
     if not text:
         return True
     loaded = _load_schema(schema)
-    fields = (loaded or {}).get("properties")
-    if not isinstance(fields, dict) or not fields:
+    fields = _top_level_schema_fields(loaded) if loaded is not None else set()
+    if not fields:
         return False
     values, broken = _scan_json_values(text)
     if broken is not None or _broken_answer(text) is not None:
@@ -866,12 +898,12 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
         start = _OBJECT_START.search(text).start()
         _mend_json_syntax(_escape_stray_backslashes(text[start:]), extra_closer=False, top_level_keys=keys)
         if keys:
-            return not keys & set(fields)
+            return not keys & fields
     answer = values[-1] if values else None
     if answer is None:
         # A reply that starts as JSON but breaks is a malformed answer; one that starts as prose is not an answer.
         return not text.removeprefix("```json").removeprefix("```").lstrip().startswith(("{", "["))
-    return isinstance(answer, dict) and bool(answer) and not (set(answer) & set(fields))
+    return isinstance(answer, dict) and bool(answer) and not (set(answer) & fields)
 
 
 def answer_excerpt(output: str) -> str:

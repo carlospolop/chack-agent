@@ -817,6 +817,20 @@ def test_a_tool_call_written_as_text_is_sent_back_to_finish_the_task():
     assert prompt == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
 
 
+def test_a_broken_tool_call_uses_fields_declared_by_a_root_reference():
+    answer = '{"command":"say "hello" now"}'
+    schema = {"$defs": {"Finding": _FINDING_SCHEMA}, "$ref": "#/$defs/Finding"}
+    turns = []
+
+    repair_schema_output(
+        answer, schema=schema, strict=False, resumable=True,
+        run_turn=lambda prompt: (turns.append(prompt) or "", [], None),
+    )
+    _normalized, error = validate_schema_output(answer, schema, strict=False)
+
+    assert turns == [MODULE.unfinished_task_prompt(error, schema)]
+
+
 def test_an_answer_with_some_of_its_fields_gets_the_reshape_repair():
     answer = '{"result": {"assessment": "done"}}'
     prompt = _first_turn_prompt(answer)
@@ -924,6 +938,20 @@ def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it
         assert answer.index(broken_at) == answer.index(after[:20])
         assert before.endswith(answer[:answer.index(broken_at)][-100:])
         assert len(before) + len(after.split("\n")[0]) < 400
+
+
+@pytest.mark.parametrize("schema", [
+    {"$defs": {"Report": _REPORT_SCHEMA}, "$ref": "#/$defs/Report"},
+    {"$defs": {"Report Result": _REPORT_SCHEMA}, "$ref": "#/$defs/Report%20Result"},
+    {"allOf": [_REPORT_SCHEMA]},
+])
+def test_unbalanced_report_uses_fields_declared_by_a_root_reference_or_composition(schema):
+    answer = '{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}'
+
+    _output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert error.startswith("Invalid JSON output")
+    assert "required property" not in error
 
 
 def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing():
