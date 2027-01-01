@@ -227,6 +227,55 @@ def test_text_that_can_be_read_as_optional_members_is_not_corrected():
     assert error
 
 
+_GAPS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "gaps": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"},
+    },
+    "required": ["gaps", "error"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize("gaps", [
+    '"The labels are "primary", "secondary" in this report"',
+    '"The labels are "primary", "secondary""',
+    '""primary", "secondary" are labels"',
+    '"first", "the "second" one"',
+])
+def test_quotes_that_may_end_a_list_item_are_not_corrected(gaps):
+    answer = '{"gaps":[' + gaps + '],"error":""}'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
+    answer = '{"gaps":["The "admin" label"],"error":""}'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {"gaps": ['The "admin" label'], "error": ""}
+
+
+@pytest.mark.parametrize("secret", ["!@#$%^&*()_+-=", "\U0001f511\U0001f512\U0001f4a3", "\u043a\u043b\u044e\u0447"])
+def test_no_log_of_a_broken_answer_shows_its_content(caplog, secret):
+    unrepaired = '{"result": {"assessment": "the "' + secret + '" value"}}'
+    corrected = '{"result": {"assessment": "the "' + secret + '" value", "severity": 1}}'
+
+    with caplog.at_level("INFO"):
+        for answer in (unrepaired, corrected):
+            repair_schema_output(answer, schema=_FINDING_SCHEMA, strict=False, resumable=True,
+                                 run_turn=lambda _prompt: ("", [], None))
+
+    assert len(caplog.records) >= 2
+    assert secret not in caplog.text
+
+
 def test_a_misplaced_bracket_with_two_schema_valid_readings_is_not_corrected():
     schema = {
         "type": "object",
@@ -715,7 +764,6 @@ def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
     assert f"{len(broken)} chars" in first
     assert "invalid JSON near character" in first
     assert "the \"admin\" panel" not in first
-    assert "shaped like" in first and '"aaaaa" aaaaa' in first
     assert len(first) < 600
     assert second.endswith("(answer: empty reply)")
 

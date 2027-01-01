@@ -464,13 +464,20 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
     ``text`` starts at the opening brace of the answer. Both mistakes are common
     when a model writes a long answer that quotes code or JSON output. A closing
     bracket that does not fit is either one too many (``extra_closer``) or the
-    sign that the ones before it are missing. This is a
-    guess at what was meant: a caller must check the result against the schema.
+    sign that the ones before it are missing. A list with an escaped quote and
+    more than one item is left broken: its quotes may be text or item ends. The
+    rest is a guess at what was meant: a caller must check it against the schema.
     """
     out: list[str] = []
-    # Each open container, with whether an object is waiting for a key.
+    # Each open container, whether an object is waiting for a key, and for a list
+    # whether a quote of its texts was escaped and whether an item ended.
     stack: list[list[Any]] = []
     open_counts = {"{": 0, "[": 0}
+
+    def ambiguous_list() -> bool:
+        opener, _, escaped, item_ended = stack[-1]
+        return opener == "[" and escaped and item_ended
+
     index, in_string, is_key = 0, False, False
     while index < len(text):
         char = text[index]
@@ -484,6 +491,9 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
                 follows = _KEY_FOLLOWS if is_key else _MEMBER_FOLLOWS if stack[-1][0] == "{" else _ITEM_FOLLOWS
                 if not follows.match(text, index):
                     out.append('\\"')
+                    stack[-1][2] = True
+                    if ambiguous_list():
+                        return text
                     continue
                 in_string = False
             out.append(char)
@@ -491,7 +501,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
         if char == '"':
             in_string, is_key = True, stack[-1][0] == "{" and stack[-1][1]
         elif char in _CLOSERS:
-            stack.append([char, True])
+            stack.append([char, True, False, False])
             open_counts[char] += 1
         elif char in "}]":
             matching_opener = "{" if char == "}" else "["
@@ -508,7 +518,9 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
         elif char == ":":
             stack[-1][1] = False
         elif char == ",":
-            stack[-1][1] = True
+            stack[-1][1] = stack[-1][3] = True
+            if ambiguous_list():
+                return text
         out.append(char)
         if not stack:
             break
@@ -517,7 +529,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
         # Cut off inside a text, closed before its last member, or followed by
         # another object that may be the real answer: what was meant cannot be known.
         return text
-    return "".join(out + [_CLOSERS[opener] for opener, _ in reversed(stack)])
+    return "".join(out + [_CLOSERS[opener] for opener, *_ in reversed(stack)])
 
 
 def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -815,7 +827,7 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
 
 
 def answer_excerpt(output: str) -> str:
-    """Describe answer size and where parsing stopped; letters and digits are masked so no answer content is logged."""
+    """Describe answer size and parse position without logging answer content."""
     text = str(output or "")
     if not text.strip():
         return "empty reply"
@@ -826,10 +838,7 @@ def answer_excerpt(output: str) -> str:
         position = None
     except json.JSONDecodeError as exc:
         position = start + exc.pos
-    if position is None:
-        return f"{len(text)} chars"
-    around = re.sub(r"[^\W_]", "a", text[max(0, position - 20):position + 20])
-    return f"{len(text)} chars, invalid JSON near character {position}, shaped like {around!r}"
+    return f"{len(text)} chars, invalid JSON near character {position}" if position is not None else f"{len(text)} chars"
 
 
 def is_backend_error_output(output: str) -> bool:
