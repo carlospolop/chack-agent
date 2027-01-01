@@ -481,6 +481,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str]
         return opener == "[" and escaped and item_ended
 
     index, key_start, in_string, is_key = 0, 0, False, False
+    bare_key_start: int | None = None
     while index < len(text):
         char = text[index]
         index += 1
@@ -526,11 +527,19 @@ def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str]
             stack.pop()
             open_counts[matching_opener] -= 1
         elif char == ":":
+            if bare_key_start is not None and len(stack) == 1 and top_level_keys is not None:
+                key = "".join(out[bare_key_start:]).strip()
+                if key:
+                    top_level_keys.add(key)
+            bare_key_start = None
             stack[-1][1] = False
         elif char == ",":
+            bare_key_start = None
             stack[-1][1] = stack[-1][3] = True
             if ambiguous_list():
                 return text
+        elif len(stack) == 1 and stack[-1][0] == "{" and stack[-1][1] and not char.isspace():
+            bare_key_start = len(out) if bare_key_start is None else bare_key_start
         out.append(char)
         if not stack:
             break
@@ -591,7 +600,7 @@ def _broken_answer(output: str) -> tuple[str, json.JSONDecodeError] | None:
     """The reply from its opening brace and why it does not parse, when the reply itself is a broken object."""
     text = str(output or "").strip()
     text = text.removeprefix("```json").removeprefix("```").lstrip()
-    if not _OBJECT_START.match(text):
+    if not text.startswith("{"):
         return None
     text = _escape_stray_backslashes(text)
     try:
@@ -793,7 +802,7 @@ def _with_answer_keys(error: str, answer: Any) -> str:
     return f"{error}; the answer had {len(answer)} other top-level {noun}"
 
 
-def _json_break(error: str, answer: str) -> str:
+def _json_break(error: str, answer: str, *other_text: str) -> str:
     """Where a broken JSON answer stops parsing, as its own text: a model cannot count to a column."""
     broken = _broken_answer(answer) if error.startswith("Invalid JSON output") else None
     if broken is None:
@@ -802,7 +811,8 @@ def _json_break(error: str, answer: str) -> str:
     before, after = text[max(0, pos - JSON_BREAK_CONTEXT_CHARS):pos], text[pos:pos + JSON_BREAK_CONTEXT_CHARS]
     marker = "<<<HERE>>>"
     suffix = 1
-    while marker in before or marker in after:
+    context = "".join((error, before, after, *other_text))
+    while marker in context:
         marker = f"<<<HERE_{suffix}>>>"
         suffix += 1
     return (f"The JSON of that answer breaks at or just before {marker}; check its quotes, commas and brackets there:\n"
@@ -821,7 +831,7 @@ def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_
     return (
         f"Your final answer does not match the required output schema `{schema_name}`: "
         f"{_clip(schema_error, SCHEMA_ERROR_MAX_CHARS)}\n"
-        f"{_json_break(schema_error, answer)}"
+        f"{_json_break(schema_error, answer, schema_text, schema_name)}"
         "Reply again with only the complete final answer, keeping every item and field of your previous "
         "answer and changing only what the error names, as one JSON object that matches this schema, "
         "with no text before or after it:\n"
@@ -864,11 +874,12 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
     if not isinstance(fields, dict) or not fields:
         return False
     values, broken = _scan_json_values(text)
-    if broken is not None or _broken_answer(text) is not None:
+    broken_answer = _broken_answer(text)
+    if broken is not None or broken_answer is not None:
         # The values that parse are only fragments of a malformed object: its own keys say what it is.
         keys: set[str] = set()
-        start = _OBJECT_START.search(text).start()
-        _mend_json_syntax(_escape_stray_backslashes(text[start:]), extra_closer=False, top_level_keys=keys)
+        malformed = broken_answer[0] if broken_answer is not None else text[_OBJECT_START.search(text).start():]
+        _mend_json_syntax(_escape_stray_backslashes(malformed), extra_closer=False, top_level_keys=keys)
         if keys:
             return not keys & set(fields)
     answer = values[-1] if values else None

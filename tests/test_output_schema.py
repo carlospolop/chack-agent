@@ -985,3 +985,41 @@ def test_a_valid_answer_after_a_broken_draft_is_accepted_and_an_invalid_one_show
     prompt = MODULE.schema_repair_prompt(error, _REPORT_SCHEMA, answer=draft + invalid)
     assert error.startswith("Invalid JSON output")
     assert "<<<HERE>>>results" in prompt
+
+
+def test_an_answer_whose_first_key_is_unquoted_reports_the_syntax_error_at_that_key():
+    answer = '{results:[{"id":"a1"}],"setup":{},"error":""}'
+    prompts = []
+
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+    repair_schema_output(
+        answer, schema=_REPORT_SCHEMA, strict=False, resumable=True,
+        run_turn=lambda prompt: (prompts.append(prompt) or '{"results":[],"setup":{},"error":""}', [], None),
+    )
+
+    assert error.startswith("Invalid JSON output")
+    assert "required property" not in error
+    assert "{<<<HERE>>>results" in prompts[0]
+
+
+def test_an_unquoted_tool_call_is_still_sent_back_to_finish_the_task():
+    answer = '{command:"run",args:{"text":"the "broken" value"}}'
+    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
+
+
+def test_break_marker_is_distinct_from_schema_and_error_text():
+    answer = '{"results":[{},"setup":{},"error":""}'
+    schema = {**_REPORT_SCHEMA, "description": "<<<HERE>>>"}
+    _output, error = validate_schema_output(answer, schema, strict=False)
+
+    schema_prompt = MODULE.schema_repair_prompt(error, schema, answer=answer)
+    rejection_prompt = MODULE.answer_repair_prompt(
+        "Invalid JSON output: stopped near <<<HERE>>>", structured=True, answer=answer
+    )
+
+    assert schema_prompt.count("<<<HERE>>>") == 1
+    assert schema_prompt.count("<<<HERE_1>>>") == 2
+    assert rejection_prompt.count("<<<HERE>>>") == 1
+    assert rejection_prompt.count("<<<HERE_1>>>") == 2
