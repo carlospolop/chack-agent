@@ -253,6 +253,32 @@ def test_quotes_that_may_end_a_list_item_are_not_corrected(gaps):
     assert error
 
 
+@pytest.mark.parametrize("rest", [
+    ' then done","severity":2}}',
+    " and a note after the answer.",
+    "\n```\nDone.",
+])
+def test_an_answer_followed_by_other_text_is_not_corrected(rest):
+    answer = '{"result":{"assessment":"saw "draft","severity":1}}' + rest
+
+    output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+@pytest.mark.parametrize("value", ["result", "other"])
+@pytest.mark.parametrize("shape", [
+    '{"command": "%s", "args": {"text": "a "b" c"}}',
+    '{"command": "say "%s" now", "args": {"result": 1}}',
+])
+def test_a_broken_tool_call_that_mentions_an_answer_field_is_sent_back_to_finish_the_task(shape, value):
+    answer = shape % value
+    _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
+
+
 def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
     answer = '{"gaps":["The "admin" label"],"error":""}'
 
