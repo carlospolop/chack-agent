@@ -333,6 +333,34 @@ def test_text_and_object_items_that_can_be_one_text_are_not_corrected():
     assert error
 
 
+def test_text_inside_separate_object_items_that_can_be_one_text_is_not_corrected():
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                    "additionalProperties": False,
+                },
+            },
+            "error": {"type": "string"},
+        },
+        "required": ["items", "error"],
+        "additionalProperties": False,
+    }
+    # The selected reading has two objects. Escaping the apparent boundary
+    # instead gives one object whose text is 'first"},{"text":"second'.
+    answer = '{"items":[{"text":"first"},{"text":"second"}],"error":""'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
 @pytest.mark.parametrize("secret", ["!@#$%^&*()_+-=", "\U0001f511\U0001f512\U0001f4a3", "\u043a\u043b\u044e\u0447"])
 def test_no_log_of_a_broken_answer_shows_its_content(caplog, secret):
     unrepaired = '{"result": {"assessment": "the "' + secret + '" value"}}'

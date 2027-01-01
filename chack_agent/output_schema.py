@@ -551,13 +551,23 @@ def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 _MENDED_DECODER = json.JSONDecoder(strict=False, object_pairs_hook=_unique_members)
 
 
+def _contains_text(data: Any) -> bool:
+    if isinstance(data, str):
+        return True
+    if isinstance(data, list):
+        return any(_contains_text(item) for item in data)
+    if isinstance(data, dict):
+        return any(_contains_text(value) for value in data.values())
+    return False
+
+
 def _declares_every_member(data: Any, schema: Any) -> bool:
     """Whether repaired structure has only required members and no ambiguous text-item boundary."""
     if isinstance(data, list):
-        # A list containing text alongside another item can be one text whose
-        # apparent separator and the other item's syntax were left unescaped.
+        # Text nested in an item can swallow that item's closing syntax and the
+        # apparent separator before another item, not only a direct string item.
         # Combined quote/bracket repairs cannot distinguish those readings.
-        if len(data) > 1 and any(isinstance(item, str) for item in data):
+        if len(data) > 1 and any(_contains_text(item) for item in data):
             return False
         items = schema.get("items") if isinstance(schema, dict) else None
         return all(_declares_every_member(item, items) for item in data)
