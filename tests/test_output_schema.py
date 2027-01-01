@@ -904,6 +904,8 @@ _ITEM = '{"id":"a1","verdict":"real","reason":"%s"}' % ("long reason " * 30)
     ('{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}', ':{"kind"'),
     ('{"results":[' + _ITEM + '}},"setup":{"kind":"local"},"error":""}', '}},"setup"'),
     ('{"results":[' + _ITEM + '];"setup":{"kind":"local"},"error":""}', ';"setup"'),
+    ('{"results":[' + _ITEM + ']},"setup":{"kind":"local"},"error":""}', ',"setup"'),
+    ('{"results":[' + _ITEM + ']}]} "setup":{"kind":"local"},"error":""}', ']} "setup"'),
 ])
 def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it_did_write(answer, broken_at):
     output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
@@ -1028,6 +1030,32 @@ def test_an_unquoted_answer_field_after_nested_arguments_gets_the_reshape_repair
     assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
+@pytest.mark.parametrize("answer, unfinished", [
+    ('{"command":"run","args":{"text":"done"} "result":{}}', False),
+    ('{"command":"run","args":{"text":"done"}},"result":{}}', False),
+    ('{"command":"run" "result":{}}', False),
+    ('{"command":"run","args":{"text":"the "last" one"} "result":{}}', False),
+    ('{"command":"run","args":{"text":"" "result":{}}}', True),
+    ('{"command":"run" "args":{"result":{},"text":"done"}}', True),
+    ('{"command":"run","args":{"result":{},"text":"the "last" one"} "note":1}', True),
+    ('{"command":"run","args":{"result":{},"text":"done"}}', True),
+])
+def test_only_a_field_of_the_reply_itself_makes_a_broken_reply_an_answer(answer, unfinished):
+    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == (
+        MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA) if unfinished
+        else MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
+    )
+
+
+def test_a_complete_answer_followed_by_a_stray_field_or_a_note_is_still_accepted():
+    answer = {"results": [], "setup": {}, "error": ""}
+    for after in (',"note":{"results":[],"setup":{"other":1},"error":"x"}}', "\nDone.", '\n{"note":"done"}'):
+        output, error = validate_schema_output(json.dumps(answer) + after, _REPORT_SCHEMA, strict=False)
+        assert (json.loads(output), error) == (answer, "")
+
+
 def test_break_marker_is_distinct_from_schema_and_error_text():
     answer = '{"results":[{},"setup":{},"error":""}'
     schema = {**_REPORT_SCHEMA, "description": "<<<HERE>>>"}
@@ -1077,3 +1105,26 @@ def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_brok
 
     assert output == answer
     assert error.startswith("Invalid JSON output")
+
+
+def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another_report():
+    report = {
+        "results": [{"id": "a", "reason": "x, y"}, {"id": "b", "reason": "z: {w}"}],
+        "setup": {"kind": "k"}, "error": "",
+    }
+    text = json.dumps(report)
+    marks = '{}[]",:'
+    broken = {text[:at] + text[at + 1:] for at in range(1, len(text)) if text[at] in marks}
+    broken |= {text[:at] + mark + text[at:] for at in range(1, len(text) + 1) for mark in marks}
+
+    for answer in sorted(broken):
+        try:
+            json.loads(answer)
+            continue
+        except json.JSONDecodeError:
+            pass
+        output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+        if error:
+            assert error.startswith("Invalid JSON output"), answer
+        else:
+            assert json.loads(output) == report, answer
