@@ -470,6 +470,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
     out: list[str] = []
     # Each open container, with whether an object is waiting for a key.
     stack: list[list[Any]] = []
+    open_counts = {"{": 0, "[": 0}
     index, in_string, is_key = 0, False, False
     while index < len(text):
         char = text[index]
@@ -491,15 +492,19 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
             in_string, is_key = True, stack[-1][0] == "{" and stack[-1][1]
         elif char in _CLOSERS:
             stack.append([char, True])
+            open_counts[char] += 1
         elif char in "}]":
-            if all(_CLOSERS[opener] != char for opener, _ in stack):
+            matching_opener = "{" if char == "}" else "["
+            if not open_counts[matching_opener]:
                 continue  # Nothing it could close.
-            closes_next = text[index:index + 200].lstrip()[:1] == _CLOSERS[stack[-1][0]]
-            if extra_closer and _CLOSERS[stack[-1][0]] != char and closes_next:
+            if extra_closer and stack[-1][0] != matching_opener:
                 continue
-            while _CLOSERS[stack[-1][0]] != char:
-                out.append(_CLOSERS[stack.pop()[0]])
+            while stack[-1][0] != matching_opener:
+                opener = stack.pop()[0]
+                open_counts[opener] -= 1
+                out.append(_CLOSERS[opener])
             stack.pop()
+            open_counts[matching_opener] -= 1
         elif char == ":":
             stack[-1][1] = False
         elif char == ",":
@@ -699,7 +704,10 @@ def validate_schema_output(
             errors.append(exc)
     broken_answer = _broken_answer(output)
     if broken_answer is not None:
-        mended = _mended_answer(broken_answer[0], loaded)
+        try:
+            mended = _mended_answer(broken_answer[0], loaded)
+        except Exception:  # noqa: BLE001 - syntax correction must not replace the existing repair path
+            mended = ""
         if mended:
             try:
                 answer = json.dumps(validator.validate_json(mended), ensure_ascii=False)

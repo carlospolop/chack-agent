@@ -204,6 +204,41 @@ def test_misplaced_closing_brackets_are_balanced(answer):
     assert json.loads(output) == {"results": [{"command": "id", "proof": {"status": 200}}], "error": ""}
 
 
+def test_a_misplaced_bracket_with_two_schema_valid_readings_is_not_corrected():
+    schema = {
+        "type": "object",
+        "properties": {
+            "results": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"status": {"type": "integer"}, "error": {"type": "string"}},
+                    "required": ["status"],
+                    "additionalProperties": False,
+                },
+            },
+            "error": {"type": "string"},
+        },
+        "required": ["results"],
+        "additionalProperties": False,
+    }
+    answer = '{"results": [{"status": 200], "error": "failed"}]}'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
+def test_a_syntax_correction_error_falls_back_to_the_original_validation_error():
+    answer = '{"result": "a "broken" text"}'
+
+    output, error = validate_schema_output(answer, {"$ref": "urn:missing-schema"}, strict=False)
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")
+
+
 @pytest.mark.parametrize(
     "answer",
     [
