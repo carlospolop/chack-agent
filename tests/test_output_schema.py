@@ -1014,6 +1014,13 @@ def test_an_unquoted_tool_call_is_still_sent_back_to_finish_the_task():
     assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
 
 
+def test_an_unquoted_tool_call_with_an_answer_field_nested_in_its_arguments_is_sent_back_to_finish():
+    answer = '{command:"run",args:{"text":"the "broken" value","result":1}}'
+    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
+
+
 def test_break_marker_is_distinct_from_schema_and_error_text():
     answer = '{"results":[{},"setup":{},"error":""}'
     schema = {**_REPORT_SCHEMA, "description": "<<<HERE>>>"}

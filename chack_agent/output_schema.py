@@ -456,6 +456,11 @@ _KEY_FOLLOWS = re.compile(r'\s*:')
 # a quoted JSON sample inside a text has more text or a quote there.
 _CLOSE_FOLLOWS = r'(?:[}\]]\s*)+(?:,\s*["{\[]|```|$)|$'
 _MEMBER_FOLLOWS = re.compile(r'\s*(?:,\s*"(?:[^"\\]|\\.)*"\s*:|' + _CLOSE_FOLLOWS + ")")
+# A malformed tool call may use bare keys. When collecting its root keys, still
+# recognize a preceding string as closed so nested keys do not look top-level.
+_MALFORMED_MEMBER_FOLLOWS = re.compile(
+    r'\s*(?:,\s*(?:"(?:[^"\\]|\\.)*"|[^{}\[\],:"\s]+)\s*:|' + _CLOSE_FOLLOWS + ")"
+)
 _ITEM_FOLLOWS = re.compile(r'\s*(?:,\s*(?:["{\[\-\d]|true|false|null)|' + _CLOSE_FOLLOWS + ")")
 
 
@@ -491,7 +496,12 @@ def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str]
                 index += 1
                 continue
             if char == '"':
-                follows = _KEY_FOLLOWS if is_key else _MEMBER_FOLLOWS if stack[-1][0] == "{" else _ITEM_FOLLOWS
+                if is_key:
+                    follows = _KEY_FOLLOWS
+                elif stack[-1][0] == "{":
+                    follows = _MALFORMED_MEMBER_FOLLOWS if top_level_keys is not None else _MEMBER_FOLLOWS
+                else:
+                    follows = _ITEM_FOLLOWS
                 if not follows.match(text, index):
                     out.append('\\"')
                     stack[-1][2] = True
