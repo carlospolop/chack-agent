@@ -1112,6 +1112,12 @@ def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another
         "results": [{"id": "a", "reason": "x, y"}, {"id": "b", "reason": "z: {w}"}],
         "setup": {"kind": "k"}, "error": "",
     }
+    # Its own schema: strict validation closes the objects of the one it is given.
+    schema = {
+        "type": "object",
+        "properties": {"results": {"type": "array"}, "setup": {"type": "object"}, "error": {"type": "string"}},
+        "required": ["results", "setup", "error"],
+    }
     text = json.dumps(report)
     marks = '{}[]",:'
     broken = {text[:at] + text[at + 1:] for at in range(1, len(text)) if text[at] in marks}
@@ -1123,7 +1129,7 @@ def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another
             continue
         except json.JSONDecodeError:
             pass
-        output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+        output, error = validate_schema_output(answer, schema, strict=False)
         if error:
             assert error.startswith("Invalid JSON output"), answer
         else:
