@@ -1034,6 +1034,7 @@ def test_an_unquoted_answer_field_after_nested_arguments_gets_the_reshape_repair
 @pytest.mark.parametrize("answer, unfinished", [
     ('{"command":"run","args":{"text":"done"} "result":{}}', False),
     ('{"command":"run","args":{"text":"done"}},"result":{}}', False),
+    ('{"command":"run","args":{"text":"done"}} result:{}', False),
     ('{"command":"run" "result":{}}', False),
     ('{"command":"run","args":{"text":"the "last" one"} "result":{}}', False),
     ('{"command":"run","args":{"text":"" "result":{}}}', True),
@@ -1110,6 +1111,35 @@ def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_brok
 
     assert output == answer
     assert error.startswith("Invalid JSON output")
+
+
+@pytest.mark.parametrize("schema", [
+    {"$defs": {"Finding": _FINDING_SCHEMA}, "$ref": "#/$defs/Finding"},
+    {"$defs": {"schemas": [_FINDING_SCHEMA]}, "$ref": "#/$defs/schemas/0"},
+    {"$defs": {"a": {"b": _FINDING_SCHEMA}}, "$ref": "#/$defs/a%2Fb"},
+    {"allOf": [_FINDING_SCHEMA]},
+])
+def test_a_broken_tool_call_stays_unfinished_with_referenced_or_composed_schema(schema):
+    answer = '{command:"run",args:{"text":"the "broken" value"}}'
+    _output, error = validate_schema_output(answer, schema, strict=False)
+    prompts = []
+
+    repair_schema_output(
+        answer, schema=schema, strict=False, resumable=True,
+        run_turn=lambda prompt: (prompts.append(prompt) or
+                                 '{"result":{"assessment":"done","severity":2}}', [], None),
+    )
+
+    assert prompts == [MODULE.unfinished_task_prompt(error, schema)]
+
+
+def test_a_wrong_answer_followed_by_a_prose_label_reports_the_field_error():
+    answer = '{"id":"a1"}\nNote: this is incomplete.'
+
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert error.startswith("'results' is a required property (at the top level)")
+    assert "object ends before its last fields" not in error
 
 
 def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another_report():
