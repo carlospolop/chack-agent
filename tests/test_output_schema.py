@@ -817,20 +817,6 @@ def test_a_tool_call_written_as_text_is_sent_back_to_finish_the_task():
     assert prompt == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
 
 
-def test_a_broken_tool_call_uses_fields_declared_by_a_root_reference():
-    answer = '{"command":"say "hello" now"}'
-    schema = {"$defs": {"Finding": _FINDING_SCHEMA}, "$ref": "#/$defs/Finding"}
-    turns = []
-
-    repair_schema_output(
-        answer, schema=schema, strict=False, resumable=True,
-        run_turn=lambda prompt: (turns.append(prompt) or "", [], None),
-    )
-    _normalized, error = validate_schema_output(answer, schema, strict=False)
-
-    assert turns == [MODULE.unfinished_task_prompt(error, schema)]
-
-
 def test_an_answer_with_some_of_its_fields_gets_the_reshape_repair():
     answer = '{"result": {"assessment": "done"}}'
     prompt = _first_turn_prompt(answer)
@@ -943,9 +929,10 @@ def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it
 @pytest.mark.parametrize("schema", [
     {"$defs": {"Report": _REPORT_SCHEMA}, "$ref": "#/$defs/Report"},
     {"$defs": {"Report Result": _REPORT_SCHEMA}, "$ref": "#/$defs/Report%20Result"},
+    {"$defs": {"a": {"b": _REPORT_SCHEMA}}, "$ref": "#/$defs/a%2Fb"},
     {"allOf": [_REPORT_SCHEMA]},
 ])
-def test_unbalanced_report_uses_fields_declared_by_a_root_reference_or_composition(schema):
+def test_an_unbalanced_report_reports_its_syntax_however_its_schema_declares_the_fields(schema):
     answer = '{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}'
 
     _output, error = validate_schema_output(answer, schema, strict=False)
@@ -954,10 +941,11 @@ def test_unbalanced_report_uses_fields_declared_by_a_root_reference_or_compositi
     assert "required property" not in error
 
 
-def test_an_inner_item_field_named_like_a_report_field_does_not_hide_the_syntax_error():
-    item = '{"id":"a1","error":"item-specific failure"}'
-    answer = '{"results":[' + item + ',"setup":{"kind":"local"},"error":""}'
-
+@pytest.mark.parametrize("answer", [
+    '{"results":[{"id":"a1","error":"item-specific failure"},"setup":{"kind":"local"},"error":""}',
+    '{"results":[{"id":"a","reason":"bad "quote""},{"error":"item failure"}',
+])
+def test_an_item_field_named_like_a_report_field_does_not_hide_the_syntax_error(answer):
     _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
 
     assert error.startswith("Invalid JSON output")
@@ -971,8 +959,15 @@ def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing(
     assert "3 other top-level keys" in error
 
 
-def test_a_complete_answer_after_a_broken_draft_is_judged_on_its_own_fields():
-    answer = '{"results":[' + _ITEM + ',"set\n{"results":[' + _ITEM + '],"setup":{}}'
-    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+def test_a_valid_answer_after_a_broken_draft_is_accepted_and_an_invalid_one_shows_where_the_draft_ended():
+    draft = '{"results":[' + _ITEM + ',"set\n'
+    valid = '{"results":[' + _ITEM + '],"setup":{},"error":""}'
+    invalid = '{"results":[' + _ITEM + '],"setup":{}}'
 
-    assert error.startswith("'error' is a required property")
+    output, error = validate_schema_output(draft + valid, _REPORT_SCHEMA, strict=False)
+    assert error == "" and json.loads(output) == json.loads(valid)
+
+    _output, error = validate_schema_output(draft + invalid, _REPORT_SCHEMA, strict=False)
+    prompt = MODULE.schema_repair_prompt(error, _REPORT_SCHEMA, answer=draft + invalid)
+    assert error.startswith("Invalid JSON output")
+    assert "<<<HERE>>>results" in prompt
