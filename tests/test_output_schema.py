@@ -959,6 +959,20 @@ def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing(
     assert "3 other top-level keys" in error
 
 
+@pytest.mark.parametrize(("existing", "repair_marker"), [
+    (["<<<HERE>>>"], "<<<HERE_1>>>"),
+    (["<<<HERE>>>", "<<<HERE_1>>>"], "<<<HERE_2>>>"),
+])
+def test_break_marker_is_distinct_from_the_answer_text(existing, repair_marker):
+    answer = '{"results":[{"reason":"' + " ".join(existing) + '"},"setup":{},"error":""}'
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    prompt = MODULE.schema_repair_prompt(error, _REPORT_SCHEMA, answer=answer)
+
+    assert all(prompt.count(marker) == 1 for marker in existing)
+    assert prompt.count(repair_marker) == 2
+
+
 def test_a_valid_answer_after_a_broken_draft_is_accepted_and_an_invalid_one_shows_where_the_draft_ended():
     draft = '{"results":[' + _ITEM + ',"set\n'
     valid = '{"results":[' + _ITEM + '],"setup":{},"error":""}'

@@ -800,8 +800,13 @@ def _json_break(error: str, answer: str) -> str:
         return ""
     text, pos = broken[0], broken[1].pos
     before, after = text[max(0, pos - JSON_BREAK_CONTEXT_CHARS):pos], text[pos:pos + JSON_BREAK_CONTEXT_CHARS]
-    return ("The JSON of that answer breaks at or just before <<<HERE>>>; check its quotes, commas and brackets there:\n"
-            f"{before}<<<HERE>>>{after}\n")
+    marker = "<<<HERE>>>"
+    suffix = 1
+    while marker in before or marker in after:
+        marker = f"<<<HERE_{suffix}>>>"
+        suffix += 1
+    return (f"The JSON of that answer breaks at or just before {marker}; check its quotes, commas and brackets there:\n"
+            f"{before}{marker}{after}\n")
 
 
 def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema", answer: str = "") -> str:
