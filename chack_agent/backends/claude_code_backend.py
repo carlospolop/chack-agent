@@ -2129,15 +2129,14 @@ PYEOF
                 if _api_key:
                     env["ANTHROPIC_API_KEY"] = _api_key
 
-        # Drive auto-compaction at the configured token budget. This caps the
-        # effective context window used for the compaction calculation (it only
-        # ever lowers it), so Claude Code summarizes/compacts the conversation
-        # when the budget is approached instead of ending the session. Paired
-        # with the 1M-context beta above when the budget exceeds 200k.
+        # Drive auto-compaction at the configured token budget, so Claude Code
+        # summarizes the conversation when the budget is approached instead of
+        # ending the session. Claude Code itself lowers the value to the model's
+        # real window, so a login token needs no cap here: current models run
+        # with 1M tokens on it. Paired with the 1M-context beta above for API
+        # keys when the budget exceeds 200k.
         if self._max_context_tokens > 0:
             compact_window = int(self._max_context_tokens)
-            if self._claude_access_token and not self._uses_gateway_route:
-                compact_window = min(compact_window, _CLAUDE_DEFAULT_CONTEXT_WINDOW)
             if self._uses_gateway_route and self._gateway_context_window > 0:
                 compact_window = min(compact_window, self._gateway_context_window)
             env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(compact_window)

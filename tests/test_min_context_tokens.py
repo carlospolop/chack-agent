@@ -363,13 +363,13 @@ class ClaudeContextBetaTests(unittest.TestCase):
         self.assertEqual(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "350000")
         self.assertEqual(env.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), "75")
 
-    def test_caps_auto_compact_window_for_claude_oauth_token(self) -> None:
+    def test_claude_login_token_keeps_the_configured_window(self) -> None:
         executor = _build_claude_executor(
-            max_context_tokens=250_000,
+            max_context_tokens=350_000,
             claude_access_token="oauth-token",
         )
         env = executor._build_env()
-        self.assertEqual(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "200000")
+        self.assertEqual(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "350000")
 
     def test_no_auto_compact_window_env_when_unset(self) -> None:
         executor = _build_claude_executor(max_context_tokens=0)
