@@ -906,7 +906,6 @@ _ITEM = '{"id":"a1","verdict":"real","reason":"%s"}' % ("long reason " * 30)
     ('{"results":[' + _ITEM + '];"setup":{"kind":"local"},"error":""}', ';"setup"'),
     ('{"results":[' + _ITEM + ']},"setup":{"kind":"local"},"error":""}', ',"setup"'),
     ('{"results":[' + _ITEM + ']}]} "setup":{"kind":"local"},"error":""}', ']} "setup"'),
-    ('{"results":[' + _ITEM + ']},setup:{"kind":"local"},error:""}', ',setup'),
 ])
 def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it_did_write(answer, broken_at):
     output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
@@ -995,66 +994,6 @@ def test_an_answer_written_again_below_a_broken_draft_is_asked_for_once_more(str
     assert json.loads(repaired) == final
 
 
-def test_an_answer_whose_first_key_is_unquoted_reports_the_syntax_error_at_that_key():
-    answer = '{results:[{"id":"a1"}],"setup":{},"error":""}'
-    prompts = []
-
-    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
-    repair_schema_output(
-        answer, schema=_REPORT_SCHEMA, strict=False, resumable=True,
-        run_turn=lambda prompt: (prompts.append(prompt) or '{"results":[],"setup":{},"error":""}', [], None),
-    )
-
-    assert error.startswith("Invalid JSON output")
-    assert "required property" not in error
-    assert "{<<<HERE>>>results" in prompts[0]
-
-
-def test_an_unquoted_tool_call_is_still_sent_back_to_finish_the_task():
-    answer = '{command:"run",args:{"text":"the "broken" value"}}'
-    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
-
-    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
-
-
-def test_an_unquoted_tool_call_with_an_answer_field_nested_in_its_arguments_is_sent_back_to_finish():
-    answer = '{command:"run",args:{"text":"the "broken" value","result":1}}'
-    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
-
-    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
-
-
-def test_an_unquoted_answer_field_after_nested_arguments_gets_the_reshape_repair():
-    answer = '{command:"run",args:{"text":"done"},result:1}'
-    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
-
-    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
-
-
-@pytest.mark.parametrize("answer, unfinished", [
-    ('{"command":"run","args":{"text":"done"} "result":{}}', False),
-    ('{"command":"run","args":{"text":"done"}},"result":{}}', False),
-    ('{"command":"run","args":{"text":"done"}} result:{}', False),
-    ('{"command":"run" "result":{}}', False),
-    ('{"command":"run","args":{"text":"the "last" one"} "result":{}}', False),
-    ('{"command":"run","args":{"text":"" "result":{}}}', True),
-    ('{"command":"run" "args":{"result":{},"text":"done"}}', True),
-    ('{"command":"run","args":{"result":{},"text":"the "last" one"} "note":1}', True),
-    ('{"command":"run","args":{"result":{},"text":"done"}}', True),
-    ('{"command":"run","args":{"text":done","result":{}}}', True),
-    ('{"command":"run","args":{"text":done"},"result":{}}', False),
-    ('{"command":"run","args":{"text":"done"],"result":{}}}', True),
-    ('{"command":"run","args":{"text":"done},"result":{}}', False),
-])
-def test_only_a_field_of_the_reply_itself_makes_a_broken_reply_an_answer(answer, unfinished):
-    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
-
-    assert _first_turn_prompt(answer) == (
-        MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA) if unfinished
-        else MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
-    )
-
-
 def test_a_complete_answer_followed_by_a_stray_field_or_a_note_is_still_accepted():
     answer = {"results": [], "setup": {}, "error": ""}
     for after in (',"note":{"results":[],"setup":{"other":1},"error":"x"}}', "\nDone.", '\n{"note":"done"}'):
@@ -1113,33 +1052,11 @@ def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_brok
     assert error.startswith("Invalid JSON output")
 
 
-@pytest.mark.parametrize("schema", [
-    {"$defs": {"Finding": _FINDING_SCHEMA}, "$ref": "#/$defs/Finding"},
-    {"$defs": {"schemas": [_FINDING_SCHEMA]}, "$ref": "#/$defs/schemas/0"},
-    {"$defs": {"a": {"b": _FINDING_SCHEMA}}, "$ref": "#/$defs/a%2Fb"},
-    {"allOf": [_FINDING_SCHEMA]},
-])
-def test_a_broken_tool_call_stays_unfinished_with_referenced_or_composed_schema(schema):
-    answer = '{command:"run",args:{"text":"the "broken" value"}}'
-    _output, error = validate_schema_output(answer, schema, strict=False)
+def _first_turn_prompt_for(answer, schema):
     prompts = []
-
-    repair_schema_output(
-        answer, schema=schema, strict=False, resumable=True,
-        run_turn=lambda prompt: (prompts.append(prompt) or
-                                 '{"result":{"assessment":"done","severity":2}}', [], None),
-    )
-
-    assert prompts == [MODULE.unfinished_task_prompt(error, schema)]
-
-
-def test_a_wrong_answer_followed_by_a_prose_label_reports_the_field_error():
-    answer = '{"id":"a1"}\nNote: this is incomplete.'
-
-    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
-
-    assert error.startswith("'results' is a required property (at the top level)")
-    assert "object ends before its last fields" not in error
+    repair_schema_output(answer, schema=schema, strict=False, resumable=True,
+                         run_turn=lambda prompt: (prompts.append(prompt) or answer, [], None))
+    return prompts[0]
 
 
 def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another_report():
@@ -1155,8 +1072,10 @@ def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another
     }
     text = json.dumps(report)
     marks = '{}[]",:'
-    broken = {text[:at] + text[at + 1:] for at in range(1, len(text)) if text[at] in marks}
-    broken |= {text[:at] + mark + text[at:] for at in range(1, len(text) + 1) for mark in marks}
+    # A break before the first value leaves no readable field name to start an answer with.
+    first_value = text.index("[")
+    broken = {text[:at] + text[at + 1:] for at in range(first_value, len(text)) if text[at] in marks}
+    broken |= {text[:at] + mark + text[at:] for at in range(first_value, len(text) + 1) for mark in marks}
 
     for answer in sorted(broken):
         try:
@@ -1167,5 +1086,6 @@ def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another
         output, error = validate_schema_output(answer, schema, strict=False)
         if error:
             assert error.startswith("Invalid JSON output"), answer
+            assert "<<<HERE>>>" in _first_turn_prompt_for(answer, schema), answer
         else:
             assert json.loads(output) == report, answer

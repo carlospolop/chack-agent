@@ -2,7 +2,6 @@ import json
 import logging
 import re
 from typing import Any, Callable
-from urllib.parse import unquote
 
 from agents.agent_output import AgentOutputSchemaBase, ensure_strict_json_schema
 from agents.exceptions import ModelBehaviorError
@@ -460,7 +459,7 @@ _MEMBER_FOLLOWS = re.compile(r'\s*(?:,\s*"(?:[^"\\]|\\.)*"\s*:|' + _CLOSE_FOLLOW
 _ITEM_FOLLOWS = re.compile(r'\s*(?:,\s*(?:["{\[\-\d]|true|false|null)|' + _CLOSE_FOLLOWS + ")")
 
 
-def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
+def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str] | None = None) -> str:
     """Escape quotes that cannot end their string and balance the closing brackets.
 
     ``text`` starts at the opening brace of the answer. Both mistakes are common
@@ -469,6 +468,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
     sign that the ones before it are missing. A list with an escaped quote and
     more than one item is left broken: its quotes may be text or item ends. The
     rest is a guess at what was meant: a caller must check it against the schema.
+    ``top_level_keys`` receives the keys of the outer object that were read.
     """
     out: list[str] = []
     # Each open container, whether an object is waiting for a key, and for a list
@@ -480,7 +480,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
         opener, _, escaped, item_ended = stack[-1]
         return opener == "[" and escaped and item_ended
 
-    index, in_string, is_key = 0, False, False
+    index, key_start, in_string, is_key = 0, 0, False, False
     while index < len(text):
         char = text[index]
         index += 1
@@ -498,10 +498,18 @@ def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
                         return text
                     continue
                 in_string = False
+                if is_key and len(stack) == 1 and top_level_keys is not None:
+                    key = "".join(out[key_start:])
+                    try:
+                        key = _LENIENT_DECODER.decode(f'"{key}"')
+                    except json.JSONDecodeError:
+                        pass
+                    top_level_keys.add(key)
             out.append(char)
             continue
         if char == '"':
             in_string, is_key = True, stack[-1][0] == "{" and stack[-1][1]
+            key_start = len(out) + 1
         elif char in _CLOSERS:
             stack.append([char, True, False, False])
             open_counts[char] += 1
@@ -579,71 +587,28 @@ def _declares_every_member(data: Any, schema: Any) -> bool:
     )
 
 
-# A text, a bracket or a bare word. A quote ends its text only where JSON can go on
-# after it, so that unescaped quotes inside a text do not open or close anything.
-_LOOSE_TOKEN = re.compile(
-    r'"(?:\\.|[^"\\]|"(?!\s*(?:[:,}\]]|$)|\s+"))*(?:"|$)'
-    r'|[^\s{}\[\],:"]+"(?=\s*[,}\]])|[{}\[\]]|[^\s{}\[\],:"]+', re.DOTALL
-)
-_MEMBER_AFTER_CLOSE = re.compile(
-    r'[}\]\s]*,?\s*(?:"(?P<quoted>(?:[^"\\]|\\.)*)"|'
-    r'(?P<bare>[^\s{}\[\],:"]+))\s*:'
-)
-_MISSING_VALUE_QUOTE_BEFORE_MEMBER = re.compile(
-    r'(:\s*"(?:\\.|[^"\\])*)([}\]])(?=\s*,?\s*(?:"(?:[^"\\]|\\.)*"|[^\s{}\[\],:"]+)\s*:)'
-)
+# Fields left behind an object that was closed too early. Text after a complete
+# answer has no comma or bracket before it.
+_MEMBER_AFTER_CLOSE = re.compile(r'\s*(?:,|[}\]][}\]\s]*,?)\s*"(?:[^"\\]|\\.)*"\s*:')
 _CLOSED_EARLY = "The object ends before its last fields"
 
 
-def _root_keys(text: str) -> set[str]:
-    """The field names of the outer object of a broken reply, whatever separators it lacks."""
-    keys: set[str] = set()
-    # Reveal a container boundary swallowed by a missing value quote. This is
-    # only for key collection; the answer itself remains invalid JSON.
-    text = _MISSING_VALUE_QUOTE_BEFORE_MEMBER.sub(r'\1"\2', text)
-    stack: list[str] = []
-    for token in _LOOSE_TOKEN.finditer(text):
-        word = token.group()
-        if word in _CLOSERS:
-            stack.append(word)
-        elif word in "}]":
-            matching = "{" if word == "}" else "["
-            if len(stack) > 1 and stack[-1] == matching:
-                stack.pop()
-            # Ignore a mismatched closer, and keep the root open so fields after
-            # an extra root closer are still recognized as root fields.
-        elif stack == ["{"] and _KEY_FOLLOWS.match(text, token.end()):
-            try:
-                keys.add(str(_LENIENT_DECODER.decode(word)))
-            except json.JSONDecodeError:
-                keys.add(word.strip('"'))
-    return keys
-
-
-def _broken_answer(output: str, fields: set[str] | None = None) -> tuple[str, json.JSONDecodeError] | None:
+def _broken_answer(output: str) -> tuple[str, json.JSONDecodeError] | None:
     """The reply from its opening brace and why it does not parse, when the reply itself is a broken object.
 
     An object closed too early parses, but leaves its last fields behind it.
     """
     text = str(output or "").strip()
     text = text.removeprefix("```json").removeprefix("```").lstrip()
-    if not text.startswith("{"):
+    if not _OBJECT_START.match(text):
         return None
     text = _escape_stray_backslashes(text)
     try:
         _value, end = _LENIENT_DECODER.raw_decode(text)
     except json.JSONDecodeError as exc:
         return text, exc
-    member = _MEMBER_AFTER_CLOSE.match(text, end)
-    if member is not None:
-        key = member.group("bare")
-        if key is None:
-            try:
-                key = str(_LENIENT_DECODER.decode(f'"{member.group("quoted")}"'))
-            except json.JSONDecodeError:
-                key = member.group("quoted")
-        if fields is None or key in fields:
-            return text, json.JSONDecodeError(_CLOSED_EARLY, text, end)
+    if _MEMBER_AFTER_CLOSE.match(text, end):
+        return text, json.JSONDecodeError(_CLOSED_EARLY, text, end)
     return None
 
 
@@ -785,7 +750,6 @@ def validate_schema_output(
     validator = JsonSchemaOutput(loaded, name=name or "output_schema", strict=strict)
     values, broken = _scan_json_values(output or "")
     broken_answer = _broken_answer(output)
-    reported_broken_answer = _broken_answer(output, _top_level_schema_fields(loaded))
     # Values inside or after a broken object may be fragments of it, and nothing
     # tells a fragment from an answer written again below it: neither is taken.
     # An object that is complete before its stray last fields is still the answer.
@@ -819,11 +783,11 @@ def validate_schema_output(
         # The only parsable value is a fragment of the answer; its schema
         # errors would send the model after fields it did write.
         return output, short_schema_error(broken)
-    if reported_broken_answer is not None:
+    if broken_answer is not None:
         # Same for a reply that is itself a broken object whose brackets do not
         # balance, whatever fields the values inside or after it have: the reply
         # has to be written again in full either way.
-        return output, short_schema_error(reported_broken_answer[1])
+        return output, short_schema_error(broken_answer[1])
     if embedded:
         # A schema mismatch says more than a parse error of the surrounding
         # prose, and the largest value is the answer the model meant.
@@ -907,70 +871,29 @@ def unfinished_task_prompt(schema_error: str, schema: Any, *, name: str = "outpu
     )
 
 
-def _top_level_schema_fields(schema: Any) -> set[str]:
-    """Fields declared for the root object, including local references and compositions."""
-    root = _load_schema(schema)
-    if root is None:
-        return set()
-
-    def local_reference(reference: str) -> Any:
-        fragment = unquote(reference[1:])
-        target: Any = root
-        if not fragment:
-            return target
-        if not fragment.startswith("/"):
-            return None
-        for token in fragment[1:].split("/"):
-            token = token.replace("~1", "/").replace("~0", "~")
-            if isinstance(target, dict):
-                target = target.get(token)
-            elif isinstance(target, list) and token.isdigit() and int(token) < len(target):
-                target = target[int(token)]
-            else:
-                return None
-        return target
-
-    def visit(node: Any, seen: set[int]) -> set[str]:
-        if not isinstance(node, dict) or id(node) in seen:
-            return set()
-        seen.add(id(node))
-        properties = node.get("properties")
-        fields = {key for key in properties if isinstance(key, str)} if isinstance(properties, dict) else set()
-        reference = node.get("$ref")
-        if isinstance(reference, str) and reference.startswith("#"):
-            fields.update(visit(local_reference(reference), seen))
-        for keyword in ("allOf", "anyOf", "oneOf"):
-            alternatives = node.get(keyword)
-            if isinstance(alternatives, list):
-                for alternative in alternatives:
-                    fields.update(visit(alternative, seen))
-        return fields
-
-    return visit(root, set())
-
-
 def _shares_no_answer_field(output: str, schema: Any) -> bool:
     """Whether the reply is not an attempt at the answer: empty, prose with no JSON answer in it (a plan or a
     progress note), or a JSON object with none of the answer's fields."""
     text = str(output or "").strip()
     if not text:
         return True
-    fields = _top_level_schema_fields(schema)
-    if not fields:
+    loaded = _load_schema(schema)
+    fields = (loaded or {}).get("properties")
+    if not isinstance(fields, dict) or not fields:
         return False
     values, broken = _scan_json_values(text)
-    broken_answer = _broken_answer(text, fields)
-    if broken is not None or broken_answer is not None:
+    if broken is not None or _broken_answer(text) is not None:
         # The values that parse are only fragments of a malformed object: its own keys say what it is.
-        malformed = broken_answer[0] if broken_answer is not None else text[_OBJECT_START.search(text).start():]
-        keys = _root_keys(malformed)
+        keys: set[str] = set()
+        start = _OBJECT_START.search(text).start()
+        _mend_json_syntax(_escape_stray_backslashes(text[start:]), extra_closer=False, top_level_keys=keys)
         if keys:
-            return not keys & fields
+            return not keys & set(fields)
     answer = values[-1] if values else None
     if answer is None:
         # A reply that starts as JSON but breaks is a malformed answer; one that starts as prose is not an answer.
         return not text.removeprefix("```json").removeprefix("```").lstrip().startswith(("{", "["))
-    return isinstance(answer, dict) and bool(answer) and not (set(answer) & fields)
+    return isinstance(answer, dict) and bool(answer) and not (set(answer) & set(fields))
 
 
 def answer_excerpt(output: str) -> str:
