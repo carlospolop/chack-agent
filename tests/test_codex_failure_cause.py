@@ -251,6 +251,8 @@ def _failed(message: str) -> str:
     ([json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": _REFUSED}}),
       _failed("stream disconnected before completion")], "backend_failure"),
     ([json.dumps({"type": "error", "message": _REFUSED}), _failed("401 Unauthorized")], "backend_failure"),
+    ([json.dumps({"type": "error", "message": _REFUSED}),
+      json.dumps({"type": "turn.failed", "error": {}})], "backend_failure"),
     ([_failed(f"Failed to parse: {_REFUSED}")], "backend_failure"),
     ([_REFUSED], "backend_failure"),
 ])

@@ -2335,6 +2335,10 @@ class CodexExecutor:
                 continue
 
             if event_type == "turn.failed":
+                # This terminal event supersedes an earlier error event even when
+                # this Codex version omitted its failure message.
+                terminal_error = ""
+                refused = False
                 failure = event.get("error")
                 message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
                 if message:
