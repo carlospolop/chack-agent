@@ -1040,3 +1040,19 @@ def test_a_complete_answer_nested_in_a_broken_report_does_not_replace_it(strict)
     assert output == answer
     assert error.startswith("Invalid JSON output")
     assert turns
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("prefix", [
+    '{"results":[\n',
+    '{"results":[\n{"id":"a2"}\n',
+    '{"wrapper":\n',
+])
+def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_broken_answer(prefix, strict):
+    nested = '{"results":[],"setup":{"nested":true},"error":""}'
+    answer = prefix + nested
+
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")

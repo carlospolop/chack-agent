@@ -729,9 +729,23 @@ def _load_schema(schema: Any) -> dict[str, Any] | None:
 
 
 def _rewritten_below(output: str) -> list[Any]:
-    """The object that starts on its own line and ends the reply, if there is one."""
+    """The object below a draft cut off inside text that ends the reply, if there is one."""
     text = _escape_stray_backslashes(str(output or "")).strip().removesuffix("```").rstrip()
+    scanned = 0
+    in_string = escaped = False
     for line in re.finditer(r"^\{", text, re.MULTILINE):
+        for char in text[scanned:line.start()]:
+            if escaped:
+                escaped = False
+            elif in_string and char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = not in_string
+        scanned = line.start()
+        # Outside cut-off text this can be an ordinary item or property value
+        # of the broken object, not an answer rewritten below it.
+        if not in_string:
+            continue
         try:
             value, end = _LENIENT_DECODER.raw_decode(text, line.start())
         except json.JSONDecodeError:
