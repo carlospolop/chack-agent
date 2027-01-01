@@ -1716,9 +1716,9 @@ _SNAPSHOT_TURNS = [
     {"role": "user", "parts": [{"text": "<session_context>..."}, {"text": "notes <state_snapshot>port 22 open</state_snapshot>"}]},
     {"role": "model", "parts": [{"text": "Got it. Thanks for the additional context!"}]},
 ]
-_ASK_SNAPSHOT = {"role": "user", "parts": [{"text": "A previous <state_snapshot> exists in the history.\n\nFirst, reason in "
-                                            "your scratchpad. Then, generate the updated <state_snapshot>."}]}
-_CHECK_SNAPSHOT = {"role": "user", "parts": [{"text": "Critically evaluate the <state_snapshot> you just generated."}]}
+_COMPRESSION_SYSTEM = {"parts": [{"text": "You are a specialized system component responsible for distilling chat history into a structured XML <state_snapshot>. More instructions."}]}
+_ASK_SNAPSHOT = {"role": "user", "parts": [{"text": "A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one, updating it with the more recent events. Do not lose established constraints or critical knowledge.\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>."}]}
+_CHECK_SNAPSHOT = {"role": "user", "parts": [{"text": "Critically evaluate the <state_snapshot> you just generated. Did you omit any specific technical details, file paths, tool results, or user constraints mentioned in the history? If anything is missing or could be more precise, generate a FINAL, improved <state_snapshot>. Otherwise, repeat the exact same <state_snapshot> again."}]}
 
 
 def _model(text):
@@ -1733,7 +1733,7 @@ def test_a_snapshot_with_nothing_new_is_kept_without_a_model_call(gateway, conte
     base_url, seen, _ = gateway
     with GeminiGatewayRelay(base_url) as relay:
         status, _headers, body = _post(
-            f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps({"contents": contents}).encode())
+            f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps({"contents": contents, "systemInstruction": _COMPRESSION_SYSTEM}).encode())
         usage = relay.take_usage()
 
     assert status == 200 and seen == [] and usage == []
@@ -1753,3 +1753,13 @@ def test_any_other_request_about_a_snapshot_reaches_the_model(gateway, contents)
         _post(f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps({"contents": contents}).encode())
 
     assert [json.loads(request["body"])["contents"] for request in seen] == [contents]
+
+
+def test_an_ordinary_task_quoting_the_compression_prompt_reaches_the_model(gateway):
+    base_url, seen, _ = gateway
+    contents = [*_SNAPSHOT_TURNS, _ASK_SNAPSHOT]
+    request = {"contents": contents, "systemInstruction": {"parts": [{"text": "You are the task agent."}]}}
+    with GeminiGatewayRelay(base_url) as relay:
+        _post(f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps(request).encode())
+
+    assert [json.loads(call["body"])["contents"] for call in seen] == [contents]

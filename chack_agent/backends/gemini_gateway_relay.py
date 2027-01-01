@@ -106,8 +106,20 @@ _CHUNK_BYTES = 64 * 1024
 # Gemini CLI's own words around a history it compressed, and in its two compression requests.
 _SNAPSHOT = "<state_snapshot>"
 _SNAPSHOT_TAKEN = [{"text": "Got it. Thanks for the additional context!"}]
-_COMPRESS = "generate the updated <state_snapshot>"
-_CHECK_SNAPSHOT = "Critically evaluate the <state_snapshot>"
+_COMPRESSION_SYSTEM = (
+    "You are a specialized system component responsible for distilling chat history into a structured XML "
+    "<state_snapshot>."
+)
+_COMPRESS = (
+    "A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that "
+    "snapshot into the new one, updating it with the more recent events. Do not lose established constraints or "
+    "critical knowledge.\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>."
+)
+_CHECK_SNAPSHOT = (
+    "Critically evaluate the <state_snapshot> you just generated. Did you omit any specific technical details, file "
+    "paths, tool results, or user constraints mentioned in the history? If anything is missing or could be more "
+    "precise, generate a FINAL, improved <state_snapshot>. Otherwise, repeat the exact same <state_snapshot> again."
+)
 # Errors of writing to a client that has gone away.
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
@@ -673,13 +685,21 @@ def _same_snapshot_reply(request_body: bytes | None) -> _Reply | None:
     if not request_body or _SNAPSHOT.encode() not in request_body:
         return None
     try:
-        contents = json.loads(request_body)["contents"]
-        if len(contents) not in (3, 4) or contents[1]["role"] != "model" or contents[1]["parts"] != _SNAPSHOT_TAKEN:
+        request = json.loads(request_body)
+        contents = request["contents"]
+        system_parts = request["systemInstruction"]["parts"]
+        system = "".join(part["text"] for part in system_parts)
+        if (
+            not system.startswith(_COMPRESSION_SYSTEM)
+            or len(contents) not in (3, 4)
+            or contents[1]["role"] != "model"
+            or contents[1]["parts"] != _SNAPSHOT_TAKEN
+        ):
             return None
         snapshot, asked = contents[0]["parts"][-1]["text"], contents[-1]["parts"][-1]["text"]
         if _SNAPSHOT not in snapshot or not (
-            _COMPRESS in asked if len(contents) == 3
-            else _CHECK_SNAPSHOT in asked and contents[2]["parts"] == [{"text": snapshot}]
+            asked == _COMPRESS if len(contents) == 3
+            else asked == _CHECK_SNAPSHOT and contents[2]["parts"] == [{"text": snapshot}]
         ):
             return None
     except (KeyError, IndexError, TypeError, ValueError):
