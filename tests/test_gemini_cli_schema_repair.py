@@ -717,3 +717,23 @@ def test_only_geminis_own_error_event_makes_a_failure_a_refusal(fake_gemini, mes
 
     assert message in result["output"]
     assert _backend_failure_reason(result["output"], result["raw_result"]) == reason
+
+
+@pytest.mark.parametrize("first_run", [
+    _run(json.dumps(DRIFTED)),
+    _turn_limit_run(),
+])
+def test_a_refusal_on_geminis_follow_up_turn_is_the_terminal_cause(fake_gemini, first_run):
+    message = "This content was flagged for possible cybersecurity risk."
+    refusal = {
+        "events": [
+            {"type": "init", "session_id": "gem-1"},
+            {"type": "result", "status": "error", "error": {"message": message}},
+        ]
+    }
+    fake_gemini.script([first_run, refusal])
+
+    result = _executor().invoke({"input": "Assess the service."})
+
+    assert result["output"].startswith("ERROR: Gemini result error:")
+    assert _backend_failure_reason(result["output"], result["raw_result"]) == "backend_policy_refusal"

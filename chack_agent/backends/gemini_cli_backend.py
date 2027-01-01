@@ -435,8 +435,13 @@ class GeminiCliExecutor:
 
         # A reply that is not an answer (a plan, a progress note) makes the repair
         # turn do the task itself, so it continues past one CLI run like the first.
+        repair_refused: bool | None = None
+
         def run_repair(repair_prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
-            return self._run_to_answer(repair_prompt, turns_used)[:3]
+            nonlocal repair_refused
+            repaired = self._run_to_answer(repair_prompt, turns_used)[:3]
+            repair_refused = repaired[2].refused
+            return repaired
 
         # The schema is only a prompt contract here. A drifting answer gets one
         # repair turn in the resumed session. It is checked against the schema
@@ -452,6 +457,8 @@ class GeminiCliExecutor:
         )
         steps.extend(repair_steps)
         raw_result.raw_responses.extend(repair_raw)
+        if repair_refused is not None:
+            raw_result.refused = repair_refused
 
         if user_input:
             self._conversation.append({"role": "user", "content": user_input})
@@ -619,11 +626,13 @@ class GeminiCliExecutor:
             output, more_steps, more_raw, spent = self._run_within_budget(_CONTINUE_PROMPT, turns_used)
             steps.extend(more_steps)
             raw_result.raw_responses.extend(more_raw.raw_responses)
+            raw_result.refused = more_raw.refused
             turns_used += spent
         if output.startswith(_TURN_LIMIT_ERROR) and self._gemini_session_id:
             output, final_steps, final_raw = self._run_final_answer_turn()
             steps.extend(final_steps)
             raw_result.raw_responses.extend(final_raw.raw_responses)
+            raw_result.refused = final_raw.refused
         return output, steps, raw_result, turns_used
 
     def _run_within_budget(

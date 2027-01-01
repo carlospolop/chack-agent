@@ -424,17 +424,27 @@ class OpencodeCliExecutor:
         # The schema is only a prompt contract here. A drifting answer gets one
         # repair turn in the same session; the agent prompt stays unchanged,
         # so the provider's prompt cache still applies.
+        repair_refused: bool | None = None
+
+        def run_repair(repair_prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
+            nonlocal repair_refused
+            repaired = self._run_opencode(repair_prompt)
+            repair_refused = repaired[2].refused
+            return repaired
+
         output, repair_steps, repair_raw = repair_schema_output(
             output,
             schema=self._output_schema_json,
             name=self._output_schema_name,
             strict=self._output_schema_strict,
             resumable=bool(self._session_id),
-            run_turn=self._run_opencode,
+            run_turn=run_repair,
             label="opencode",
         )
         steps.extend(repair_steps)
         raw_result.raw_responses.extend(repair_raw)
+        if repair_refused is not None:
+            raw_result.refused = repair_refused
 
         if user_input:
             self._conversation.append({"role": "user", "content": user_input})

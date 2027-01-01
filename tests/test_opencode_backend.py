@@ -882,3 +882,19 @@ def test_only_opencodes_own_error_event_makes_a_failure_a_refusal(fake_opencode,
 
     assert message in result["output"]
     assert _backend_failure_reason(result["output"], result["raw_result"]) == reason
+
+
+def test_a_refusal_on_opencodes_schema_repair_turn_is_the_terminal_cause(fake_opencode):
+    message = "This content was flagged for possible cybersecurity risk."
+    refusal = {"name": "APIError", "data": {"message": message}}
+    fake_opencode.script([
+        {"events": [_text(json.dumps(_DRIFTED)), _finish(1, 1)]},
+        {"events": [{"type": "error", "sessionID": "ses_1", "error": refusal}], "exit": 1},
+    ])
+
+    result = _build(_gateway_config("gpt-6-sol", agent=_schema_agent())).invoke(
+        {"input": "Assess the service."}
+    )
+
+    assert result["output"].startswith("ERROR: opencode result error:")
+    assert _backend_failure_reason(result["output"], result["raw_result"]) == "backend_policy_refusal"
