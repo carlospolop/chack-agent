@@ -6,6 +6,7 @@ import openai
 import pytest
 
 from chack_agent.backends.content_filter import ProviderContentFilterError
+from chack_agent.expected_failures import is_provider_refusal
 from chack_agent.usage_observer import observe
 
 from tests.test_run_lifecycle import (
@@ -159,3 +160,14 @@ def test_sdk_usage_keeps_gateway_charge_and_byok_upstream_cost_separate():
     assert receipt.provider_cost_usd == 0.004
     assert receipt.provider_upstream_cost_usd == 0.021
     assert receipt.cli_estimated_cost_usd is None
+
+
+@pytest.mark.parametrize("error, refused", [
+    (ProviderContentFilterError(), True),
+    (_provider_status_error("This content was flagged for possible cybersecurity risk."), True),
+    (_provider_status_error("You exceeded your current quota, please check your plan and billing details."), False),
+    (_ProviderError("You've hit your usage limit."), False),
+    (ValueError("This content was flagged for possible cybersecurity risk."), False),
+])
+def test_a_refusal_is_told_apart_from_spent_capacity_and_from_quoted_text(error, refused):
+    assert is_provider_refusal(error) is refused

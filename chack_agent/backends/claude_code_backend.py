@@ -372,12 +372,6 @@ def _claude_gateway_env(config: ChackConfig, route: GatewayRoute) -> dict[str, s
     return env
 
 
-def _is_model_refusal(output: str) -> bool:
-    """Whether a run ended because the model's safeguards refused it."""
-
-    return str(output or "").startswith("ERROR:") and '"stop_reason": "refusal"' in str(output)
-
-
 def _gateway_refusal_fallback(config: ChackConfig, route: GatewayRoute) -> tuple[str, str]:
     """Gateway name and Claude Code environment for the refusal fallback model, if served."""
 
@@ -436,6 +430,8 @@ class _RawResult:
     raw_responses: list[Any]
     time_to_first_token_seconds: float | None = None
     time_to_first_token_source: str = "unavailable"
+    # The provider's own event refused the run; never read from the output, which may quote the model.
+    refused: bool = False
 
 
 @dataclass
@@ -539,7 +535,7 @@ class ClaudeCodeExecutor:
         if _TURN_LIMIT_SUBTYPE in output and self._claude_session_id:
             output, final_steps, final_raw = self._run_final_answer_turn()
             steps.extend(final_steps)
-            raw_result = _RawResult(raw_responses=raw_result.raw_responses + final_raw.raw_responses)
+            raw_result = _RawResult(raw_responses=raw_result.raw_responses + final_raw.raw_responses, refused=final_raw.refused)
         output = self._normalize_schema_output(output)
 
         # Save-or-retry: if save_discovered_vulnerability is available but was never called,
@@ -582,6 +578,7 @@ class ClaudeCodeExecutor:
             if retry_raw.raw_responses:
                 raw_result = _RawResult(
                     raw_responses=raw_result.raw_responses + retry_raw.raw_responses,
+                    refused=retry_raw.refused if output == retry_output else raw_result.refused,
                 )
 
         if user_input:
@@ -996,7 +993,7 @@ class ClaudeCodeExecutor:
             _PROMPT_CACHE_REJECTED.add(self._prompt_cache_route())
             self._claude_session_id = session_before
             result = self._run_claude_once(prompt)
-        if self._gateway_refusal_model and _is_model_refusal(result[0]):
+        if self._gateway_refusal_model and getattr(result[2], "refused", False):
             _LOGGER.warning(
                 "Model %s refused the request; retrying on %s.",
                 self._model_name,
@@ -1407,7 +1404,7 @@ class ClaudeCodeExecutor:
                             + (result_text or "No error text was returned.")
                             + diagnostic_text,
                             steps,
-                            _RawResult(raw_responses=raw_responses),
+                            _RawResult(raw_responses=raw_responses, refused=event.get("stop_reason") == "refusal"),
                         )
                     break
 

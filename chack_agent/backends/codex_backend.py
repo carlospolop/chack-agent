@@ -48,7 +48,7 @@ from .cli_process import (
     terminate_process_tree as _stop_cli_process_tree,
 )
 from ..environment_credential_pool import rotate_environment_credentials
-from ..expected_failures import is_provider_decision
+from ..expected_failures import is_provider_decision, is_provider_refusal
 from ..provider_launch_hooks import run_provider_pre_launch_hook
 from . import codex_daybreak
 from .final_answer import TOOL_CALL_AS_TEXT, final_answer_problem, tool_argument_shapes
@@ -876,6 +876,8 @@ class _RawResult:
     raw_responses: list[Any]
     time_to_first_token_seconds: float | None = None
     time_to_first_token_source: str = "unavailable"
+    # The provider's own event refused the run; never read from the output, which may quote the model.
+    refused: bool = False
 
 
 @dataclass
@@ -1980,7 +1982,7 @@ class CodexExecutor:
             return (
                 f"ERROR: Codex direct cached request failed: {error_message}",
                 [],
-                _RawResult(raw_responses=[]),
+                _RawResult(raw_responses=[], refused=is_provider_refusal(error_message, trusted_text=True)),
             )
         output = "".join(output_parts).strip()
         usage = (
@@ -2127,6 +2129,7 @@ class CodexExecutor:
         error_messages: list[str] = []
         # What ended the run: Codex's ``turn.failed``, else the last error it printed, as an event or a plain line.
         terminal_error = ""
+        refused = False
         turn_failed = False
         plain_output_lines: list[str] = []
         started_at = time.monotonic()
@@ -2301,6 +2304,7 @@ class CodexExecutor:
                         del plain_output_lines[:-8]
                     if not turn_failed and not _ADVISORY.search(raw_line.strip()):
                         terminal_error = raw_line.strip()
+                        refused = False
             event = self._parse_event_line(raw_line)
             if not event:
                 continue
@@ -2327,14 +2331,20 @@ class CodexExecutor:
                     error_messages.append(message)
                     if not turn_failed:
                         terminal_error = message
+                        refused = is_provider_refusal(message, trusted_text=True)
                 continue
 
             if event_type == "turn.failed":
+                # This terminal event supersedes an earlier error event even when
+                # this Codex version omitted its failure message.
+                terminal_error = ""
+                refused = False
                 failure = event.get("error")
                 message = str((failure.get("message") if isinstance(failure, dict) else failure) or "").strip()
                 if message:
                     turn_failed = True
                     terminal_error = message
+                    refused = is_provider_refusal(message, trusted_text=True)
                     if message not in error_messages:
                         error_messages.append(message)
                 continue
@@ -2484,7 +2494,7 @@ class CodexExecutor:
             )
             if retry_fallback is not None:
                 return self._run_codex_once(prompt, allow_api_key_fallback=retry_fallback)
-            return output, steps, _RawResult(raw_responses=[])
+            return output, steps, _RawResult(raw_responses=[], refused=refused)
 
         raw_responses: list[Any] = []
         if usage_payload is not None:
@@ -2534,7 +2544,7 @@ class CodexExecutor:
             )
             if retry_fallback is not None:
                 return self._run_codex_once(prompt, allow_api_key_fallback=retry_fallback)
-            return output, steps, _RawResult(raw_responses=[])
+            return output, steps, _RawResult(raw_responses=[], refused=refused)
         return (
             output,
             steps,

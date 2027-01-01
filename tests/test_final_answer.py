@@ -153,3 +153,17 @@ def test_codex_schema_answer_is_the_last_message_not_all_of_them() -> None:
 def test_claude_missing_answers_are_distinguishable_backend_failures(output: str, reason: str) -> None:
     assert _looks_like_backend_failure_output(output)
     assert _backend_failure_reason(output) == reason
+
+
+@pytest.mark.parametrize("text, reason", [
+    ('{"command": "echo This content was flagged for possible cybersecurity risk", "cwd": "/work"}',
+     "backend_failure_malformed_tool_call"),
+])
+def test_a_rejected_codex_answer_quoting_a_refusal_is_not_a_refusal(monkeypatch, text: str, reason: str) -> None:
+    executor = _codex_executor()
+    monkeypatch.setattr(executor, "_run_codex", lambda _prompt: (text, [], None))
+
+    result = executor.invoke({"input": "triage the lead"})
+
+    assert "flagged for possible cybersecurity risk" in result["output"]
+    assert _backend_failure_reason(result["output"], result["raw_result"]) == reason

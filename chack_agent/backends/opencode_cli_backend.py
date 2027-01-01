@@ -45,6 +45,7 @@ from chack_tools.task_steps_manager_state import (
 from chack_tools.telemetry import child_process_env, log_event
 from chack_tools.tool_usage_state import effective_max_tools_used
 
+from ..expected_failures import is_provider_refusal
 from ..config import ChackConfig, resolve_api_key_type
 from ..live_cost_state import report_live_usage
 from ..usage_observer import UsageDetails, reported_usd
@@ -158,6 +159,8 @@ class _RawResult:
     raw_responses: list[Any]
     time_to_first_token_seconds: float | None = None
     time_to_first_token_source: str = "unavailable"
+    # The provider's own event refused the run; never read from the output, which may quote the model.
+    refused: bool = False
 
 
 @dataclass(frozen=True)
@@ -421,17 +424,27 @@ class OpencodeCliExecutor:
         # The schema is only a prompt contract here. A drifting answer gets one
         # repair turn in the same session; the agent prompt stays unchanged,
         # so the provider's prompt cache still applies.
+        repair_refused: bool | None = None
+
+        def run_repair(repair_prompt: str) -> tuple[str, list[tuple[ToolAction, Any]], _RawResult]:
+            nonlocal repair_refused
+            repaired = self._run_opencode(repair_prompt)
+            repair_refused = repaired[2].refused
+            return repaired
+
         output, repair_steps, repair_raw = repair_schema_output(
             output,
             schema=self._output_schema_json,
             name=self._output_schema_name,
             strict=self._output_schema_strict,
             resumable=bool(self._session_id),
-            run_turn=self._run_opencode,
+            run_turn=run_repair,
             label="opencode",
         )
         steps.extend(repair_steps)
         raw_result.raw_responses.extend(repair_raw)
+        if repair_refused is not None:
+            raw_result.refused = repair_refused
 
         if user_input:
             self._conversation.append({"role": "user", "content": user_input})
@@ -967,7 +980,7 @@ class OpencodeCliExecutor:
             return (
                 f"ERROR: opencode result error: {error_text}",
                 steps,
-                _RawResult(raw_responses=raw_responses),
+                _RawResult(raw_responses=raw_responses, refused=is_provider_refusal(error_text, trusted_text=True)),
             )
         if return_code != 0:
             details = "\n".join(raw_lines).strip()[-4000:] or "No output captured."

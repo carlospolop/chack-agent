@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+from chack_agent.agent import _backend_failure_reason
 from chack_agent.backends import codex_backend
 from chack_agent.backends.codex_backend import CodexExecutor
 
@@ -234,3 +235,35 @@ def test_a_failure_retried_with_another_credential_is_a_warning_and_a_final_one_
     assert [r.levelname for r in records] == ["WARNING", "ERROR"]
     assert "thread_id=failed-thread" in records[0].getMessage()
     assert output.startswith("ERROR: Codex exec failed (exit=1): 401 Unauthorized")
+
+
+_REFUSED = "This content was flagged for possible cybersecurity risk."
+
+
+def _failed(message: str) -> str:
+    return json.dumps({"type": "turn.failed", "error": {"message": message}})
+
+
+@pytest.mark.parametrize("lines, reason", [
+    ([_failed(_REFUSED)], "backend_policy_refusal"),
+    ([json.dumps({"type": "error", "message": _REFUSED})], "backend_policy_refusal"),
+    # The model, a tool or the CLI's own log quotes the provider; the run failed for another reason.
+    ([json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": _REFUSED}}),
+      _failed("stream disconnected before completion")], "backend_failure"),
+    ([json.dumps({"type": "error", "message": _REFUSED}), _failed("401 Unauthorized")], "backend_failure"),
+    ([json.dumps({"type": "error", "message": _REFUSED}),
+      json.dumps({"type": "turn.failed", "error": {}})], "backend_failure"),
+    ([_failed(f"Failed to parse: {_REFUSED}")], "backend_failure"),
+    ([_REFUSED], "backend_failure"),
+])
+def test_only_the_providers_own_event_makes_a_codex_failure_a_refusal(monkeypatch, caplog, lines, reason):
+    executor = _executor()
+    script = f"import sys\nfor line in {lines!r}:\n    print(line, flush=True)\nsys.exit(1)\n"
+    monkeypatch.setattr(executor, "_build_command", lambda: [sys.executable, "-u", "-c", script])
+    monkeypatch.setattr(executor, "_build_env", lambda: os.environ.copy())
+    monkeypatch.setattr(executor, "_write_codex_explicit_mcp_env", lambda _env: None)
+    monkeypatch.setattr(codex_backend, "log_event", lambda *_a, **_kw: None)
+
+    output, _steps, raw = executor._run_codex_once("hi", allow_api_key_fallback=False)
+
+    assert output.startswith("ERROR:") and _backend_failure_reason(output, raw) == reason
