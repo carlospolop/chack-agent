@@ -728,33 +728,6 @@ def _load_schema(schema: Any) -> dict[str, Any] | None:
     return schema if isinstance(schema, dict) and schema else None
 
 
-def _rewritten_below(output: str) -> list[Any]:
-    """The object below a draft cut off inside text that ends the reply, if there is one."""
-    text = _escape_stray_backslashes(str(output or "")).strip().removesuffix("```").rstrip()
-    scanned = 0
-    in_string = escaped = False
-    for line in re.finditer(r"^\{", text, re.MULTILINE):
-        for char in text[scanned:line.start()]:
-            if escaped:
-                escaped = False
-            elif in_string and char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = not in_string
-        scanned = line.start()
-        # Outside cut-off text this can be an ordinary item or property value
-        # of the broken object, not an answer rewritten below it.
-        if not in_string:
-            continue
-        try:
-            value, end = _LENIENT_DECODER.raw_decode(text, line.start())
-        except json.JSONDecodeError:
-            continue
-        if end == len(text):
-            return [value]
-    return []
-
-
 def validate_schema_output(
     output: str,
     schema: Any,
@@ -766,7 +739,8 @@ def validate_schema_output(
 
     The answer itself is tried first, then the JSON values embedded in it from
     the last to the first: a model may follow its answer with a second, smaller
-    JSON document (a summary, a note, a tool call).
+    JSON document (a summary, a note, a tool call). A broken object is never
+    replaced by a value inside or after it.
     """
     loaded = _load_schema(schema)
     if loaded is None:
@@ -774,12 +748,9 @@ def validate_schema_output(
     validator = JsonSchemaOutput(loaded, name=name or "output_schema", strict=strict)
     values, broken = _scan_json_values(output or "")
     broken_answer = _broken_answer(output)
-    # The values after a broken object are fragments of it, except an answer
-    # written again in full below it.
-    if broken is not None or broken_answer is not None:
-        embedded = _rewritten_below(output)
-    else:
-        embedded = list(reversed(values))
+    # Values inside or after a broken object may be fragments of it, and nothing
+    # tells a fragment from an answer written again below it: neither is taken.
+    embedded = [] if broken is not None or broken_answer is not None else list(reversed(values))
     candidates = [output or ""] + [json.dumps(value, ensure_ascii=False) for value in embedded]
     errors: list[BaseException] = []
     for candidate in candidates:

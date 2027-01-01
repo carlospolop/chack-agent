@@ -973,18 +973,23 @@ def test_break_marker_is_distinct_from_the_answer_text(existing, repair_marker):
     assert prompt.count(repair_marker) == 2
 
 
-def test_a_valid_answer_after_a_broken_draft_is_accepted_and_an_invalid_one_shows_where_the_draft_ended():
-    draft = '{"results":[' + _ITEM + ',"set\n'
-    valid = '{"results":[' + _ITEM + '],"setup":{},"error":""}'
-    invalid = '{"results":[' + _ITEM + '],"setup":{}}'
+@pytest.mark.parametrize("strict", [True, False])
+def test_an_answer_written_again_below_a_broken_draft_is_asked_for_once_more(strict):
+    final = {"results": [], "setup": {}, "error": "rewritten"}
+    answer = '{"results":[' + _ITEM + ',"set\n' + json.dumps(final)
+    prompts = []
 
-    output, error = validate_schema_output(draft + valid, _REPORT_SCHEMA, strict=False)
-    assert error == "" and json.loads(output) == json.loads(valid)
+    def run_turn(prompt):
+        prompts.append(prompt)
+        return json.dumps(final), [], None
 
-    _output, error = validate_schema_output(draft + invalid, _REPORT_SCHEMA, strict=False)
-    prompt = MODULE.schema_repair_prompt(error, _REPORT_SCHEMA, answer=draft + invalid)
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+    repaired, _steps, _raw = repair_schema_output(
+        answer, schema=_REPORT_SCHEMA, strict=strict, resumable=True, run_turn=run_turn)
+
     assert error.startswith("Invalid JSON output")
-    assert "<<<HERE>>>results" in prompt
+    assert len(prompts) == 1 and "<<<HERE>>>results" in prompts[0]
+    assert json.loads(repaired) == final
 
 
 def test_an_answer_whose_first_key_is_unquoted_reports_the_syntax_error_at_that_key():
@@ -1047,6 +1052,8 @@ def test_a_complete_answer_nested_in_a_broken_report_does_not_replace_it(strict)
     '{"results":[\n',
     '{"results":[\n{"id":"a2"}\n',
     '{"wrapper":\n',
+    '{"results":[{"reason":"bad "quote"},\n',
+    '{"results":[{"reason":"cut off\n',
 ])
 def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_broken_answer(prefix, strict):
     nested = '{"results":[],"setup":{"nested":true},"error":""}'
