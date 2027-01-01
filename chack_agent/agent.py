@@ -3233,7 +3233,7 @@ class Chack:
                         repair_cached_prompt_tokens,
                         repair_cache_write_prompt_tokens,
                     ) = _invoke_with_min_tools(
-                        answer_repair_prompt(rejection, structured=bool(answer_schema)),
+                        answer_repair_prompt(rejection, structured=bool(answer_schema), answer=output),
                         run_label,
                         min_tools_target=0,
                         require_task_steps_manager_init=False,

@@ -378,6 +378,7 @@ class JsonSchemaOutput(AgentOutputSchemaBase):
 # state the schema in the prompt.
 
 SCHEMA_ERROR_MAX_CHARS = 1000
+JSON_BREAK_CONTEXT_CHARS = 120
 # Models that fix one named error often break another; naming all of them
 # (bounded) lets one repair turn fix the answer.
 _SCHEMA_ERRORS_LISTED = 6
@@ -765,6 +766,12 @@ def validate_schema_output(
         # The only parsable value is a fragment of the answer; its schema
         # errors would send the model after fields it did write.
         return output, short_schema_error(broken)
+    fields = set(loaded.get("properties") or {})
+    if broken_answer is not None and fields and not any(
+        isinstance(value, dict) and fields & set(value) for value in embedded
+    ):
+        # Same for a broken answer whose brackets do not even balance.
+        return output, short_schema_error(broken_answer[1])
     if embedded:
         # A schema mismatch says more than a parse error of the surrounding
         # prose, and the largest value is the answer the model meant.
@@ -787,7 +794,18 @@ def _with_answer_keys(error: str, answer: Any) -> str:
     return f"{error}; the answer had {len(answer)} other top-level {noun}"
 
 
-def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema") -> str:
+def _json_break(error: str, answer: str) -> str:
+    """Where a broken JSON answer stops parsing, as its own text: a model cannot count to a column."""
+    broken = _broken_answer(answer) if error.startswith("Invalid JSON output") else None
+    if broken is None:
+        return ""
+    text, pos = broken[0], broken[1].pos
+    before, after = text[max(0, pos - JSON_BREAK_CONTEXT_CHARS):pos], text[pos:pos + JSON_BREAK_CONTEXT_CHARS]
+    return ("The JSON of that answer breaks at or just before <<<HERE>>>; check its quotes, commas and brackets there:\n"
+            f"{before}<<<HERE>>>{after}\n")
+
+
+def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema", answer: str = "") -> str:
     """The user turn asking for the answer again in the required shape."""
     loaded = _load_schema(schema)
     schema_text = (
@@ -799,6 +817,7 @@ def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_
     return (
         f"Your final answer does not match the required output schema `{schema_name}`: "
         f"{_clip(schema_error, SCHEMA_ERROR_MAX_CHARS)}\n"
+        f"{_json_break(schema_error, answer)}"
         "Reply again with only the complete final answer, keeping every item and field of your previous "
         "answer and changing only what the error names, as one JSON object that matches this schema, "
         "with no text before or after it:\n"
@@ -906,7 +925,7 @@ def repair_schema_output(
     else:
         _LOGGER.warning("%s answer did not match the output schema; asking for a repair: %s (answer: %s)",
                         label, error, answer_excerpt(output))
-        prompt = schema_repair_prompt(error, schema, name=name)
+        prompt = schema_repair_prompt(error, schema, name=name, answer=output)
     repaired, steps, raw = run_turn(prompt)
     raw_responses = list(getattr(raw, "raw_responses", None) or [])
     if is_backend_error_output(repaired):
@@ -997,7 +1016,7 @@ def final_answer_rejection(
         return str(exc).strip() or type(exc).__name__
 
 
-def answer_repair_prompt(rejection: str, *, structured: bool) -> str:
+def answer_repair_prompt(rejection: str, *, structured: bool, answer: str = "") -> str:
     """The user turn asking to fix a rejected final answer."""
     shape = (
         "as one JSON document matching the required output schema, with no text before or after it"
@@ -1006,5 +1025,6 @@ def answer_repair_prompt(rejection: str, *, structured: bool) -> str:
     )
     return (
         f"Your final answer was rejected: {_clip(rejection, SCHEMA_ERROR_MAX_CHARS)}\n"
+        f"{_json_break(rejection, answer) if structured else ''}"
         f"Fix that and reply again with only the complete corrected final answer {shape}."
     )

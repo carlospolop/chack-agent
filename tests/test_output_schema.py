@@ -283,7 +283,7 @@ def test_a_broken_answer_with_an_escaped_top_level_field_gets_the_reshape_repair
     answer = r'{"\u0072esult":{"assessment":"the "admin" panel"}}'
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
@@ -822,7 +822,7 @@ def test_an_answer_with_some_of_its_fields_gets_the_reshape_repair():
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_an_empty_reply_is_sent_back_to_finish_the_task():
@@ -846,7 +846,7 @@ def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
@@ -886,3 +886,55 @@ def test_invalid_variant_feedback_and_repair_logs_never_echo_secret_values(caplo
         repair_schema_output(answer, schema=schema, strict=False, resumable=True,
                              run_turn=lambda _prompt: (answer, [], None))
     assert secret not in caplog.text
+
+
+_REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "results": {"type": "array", "items": {"type": "object"}},
+        "setup": {"type": "object"},
+        "error": {"type": "string"},
+    },
+    "required": ["results", "setup", "error"],
+}
+_ITEM = '{"id":"a1","verdict":"real","reason":"%s"}' % ("long reason " * 30)
+
+
+@pytest.mark.parametrize("answer, broken_at", [
+    ('{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}', ':{"kind"'),
+    ('{"results":[' + _ITEM + '}},"setup":{"kind":"local"},"error":""}', '}},"setup"'),
+    ('{"results":[' + _ITEM + '];"setup":{"kind":"local"},"error":""}', ';"setup"'),
+])
+def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it_did_write(answer, broken_at):
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert output == answer
+    assert "required property" not in error
+    assert error.startswith("Invalid JSON output")
+
+    prompts = []
+
+    def run_turn(prompt):
+        prompts.append(prompt)
+        return json.dumps({"results": [json.loads(_ITEM)], "setup": {"kind": "local"}, "error": ""}), [], None
+
+    repair_schema_output(answer, schema=_REPORT_SCHEMA, strict=False, resumable=True, run_turn=run_turn)
+    for prompt in (prompts[0], MODULE.answer_repair_prompt(error, structured=True, answer=answer)):
+        before, after = prompt.split("brackets there:\n")[1].split("<<<HERE>>>")
+        assert answer.index(broken_at) == answer.index(after[:20])
+        assert before.endswith(answer[:answer.index(broken_at)][-100:])
+        assert len(before) + len(after.split("\n")[0]) < 400
+
+
+def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing():
+    _output, error = validate_schema_output(_ITEM, _REPORT_SCHEMA, strict=False)
+
+    assert "'results' is a required property" in error
+    assert "3 other top-level keys" in error
+
+
+def test_a_complete_answer_after_a_broken_draft_is_judged_on_its_own_fields():
+    answer = '{"results":[' + _ITEM + ',"set\n{"results":[' + _ITEM + '],"setup":{}}'
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert error.startswith("'error' is a required property")

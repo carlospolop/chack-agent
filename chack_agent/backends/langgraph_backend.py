@@ -394,7 +394,7 @@ class LangGraphExecutor:
                 _LOGGER.warning("LangGraph answer did not match the output schema; asking for a repair: %s", schema_error)
                 result_state = self._invoke_graph(
                     {
-                        "messages": [HumanMessage(content=self._schema_repair_prompt(schema_error))],
+                        "messages": [HumanMessage(content=self._schema_repair_prompt(schema_error, output))],
                         # The repair prompt already says what is wrong.
                         **fresh_run, "nudges": _MAX_NUDGES,
                     },
@@ -524,11 +524,12 @@ class LangGraphExecutor:
             strict=bool(self._output_schema_strict),
         )
 
-    def _schema_repair_prompt(self, schema_error: str) -> str:
+    def _schema_repair_prompt(self, schema_error: str, answer: str) -> str:
         return schema_repair_prompt(
             schema_error,
             self._output_schema_json,
             name=str(self._output_schema_name or "output_schema"),
+            answer=answer,
         )
 
     async def aget_memory_messages(self) -> list[Any]:
