@@ -279,6 +279,13 @@ def test_a_broken_tool_call_that_mentions_an_answer_field_is_sent_back_to_finish
     assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
 
 
+def test_a_broken_answer_with_an_escaped_top_level_field_gets_the_reshape_repair():
+    answer = r'{"\u0072esult":{"assessment":"the "admin" panel"}}'
+    _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+
+
 def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
     answer = '{"gaps":["The "admin" label"],"error":""}'
 

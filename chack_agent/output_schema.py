@@ -479,7 +479,7 @@ def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str]
         opener, _, escaped, item_ended = stack[-1]
         return opener == "[" and escaped and item_ended
 
-    index, string_start, in_string, is_key = 0, 0, False, False
+    index, key_start, in_string, is_key = 0, 0, False, False
     while index < len(text):
         char = text[index]
         index += 1
@@ -498,11 +498,17 @@ def _mend_json_syntax(text: str, *, extra_closer: bool, top_level_keys: set[str]
                     continue
                 in_string = False
                 if is_key and len(stack) == 1 and top_level_keys is not None:
-                    top_level_keys.add(text[string_start:index - 1])
+                    key = "".join(out[key_start:])
+                    try:
+                        key = _LENIENT_DECODER.decode(f'"{key}"')
+                    except json.JSONDecodeError:
+                        pass
+                    top_level_keys.add(key)
             out.append(char)
             continue
         if char == '"':
-            in_string, is_key, string_start = True, stack[-1][0] == "{" and stack[-1][1], index
+            in_string, is_key = True, stack[-1][0] == "{" and stack[-1][1]
+            key_start = len(out) + 1
         elif char in _CLOSERS:
             stack.append([char, True, False, False])
             open_counts[char] += 1
@@ -828,7 +834,8 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
     if broken is not None or _broken_answer(text) is not None:
         # The values that parse are only fragments of a malformed object: its own keys say what it is.
         keys: set[str] = set()
-        _mend_json_syntax(text[_OBJECT_START.search(text).start():], extra_closer=False, top_level_keys=keys)
+        start = _OBJECT_START.search(text).start()
+        _mend_json_syntax(_escape_stray_backslashes(text[start:]), extra_closer=False, top_level_keys=keys)
         if keys:
             return not keys & set(fields)
     answer = values[-1] if values else None
