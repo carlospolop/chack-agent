@@ -124,6 +124,18 @@ _COMMANDS_SCHEMA = {
     "required": ["results", "error"],
 }
 
+# Syntax correction needs every populated object member to be explicitly
+# required; otherwise quoted JSON inside a text has another schema-valid reading.
+_CORRECTABLE_COMMANDS_SCHEMA = json.loads(json.dumps(_COMMANDS_SCHEMA))
+_CORRECTABLE_COMMAND_ITEM = _CORRECTABLE_COMMANDS_SCHEMA["properties"]["results"]["items"]
+_CORRECTABLE_COMMAND_ITEM["properties"]["proof"] = {
+    "type": "object",
+    "properties": {"status": {"type": "integer"}},
+    "required": ["status"],
+    "additionalProperties": False,
+}
+_CORRECTABLE_COMMAND_ITEM["required"] = ["command", "proof"]
+
 
 def test_stray_backslashes_and_raw_newlines_are_read_as_the_model_meant_them():
     answer = (
@@ -154,13 +166,268 @@ def test_a_broken_answer_reports_its_syntax_error_not_its_fragments_shape():
     # The unescaped quotes break the whole answer; the nested proof object
     # still parses but is not the answer, so its missing fields must not be
     # what the model is asked to fix.
-    answer = '{"results": [{"command": "echo "hi"", "proof": {"status": 200}}], "error": ""}'
+    answer = '{"results": [{"command": "echo "hi"", "proof": {"status": 200}}]}'
 
     output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
 
     assert output == answer
     assert error.startswith("Invalid JSON output: Expecting ',' delimiter")
     assert "required property" not in error
+
+
+@pytest.mark.parametrize(
+    "written, meant",
+    [
+        # Quotes inside a text: a word, one at its end, a JSON sample, one before a comma.
+        ('echo "hi" done', None),
+        ('echo "hi"', None),
+        ('got {"status":"ok"} and {"a":["b"]}', None),
+        ('got {"status":"ok"}', None),
+        ('sent "a", then "b": both failed', None),
+        # A correct escape next to a missing one.
+        (r'grep \"x\" "y"', 'grep "x" "y"'),
+    ],
+)
+def test_unescaped_quotes_inside_a_text_are_read_as_text(written, meant):
+    answer = '{"results": [{"command": "' + written + '", "proof": {"status": 200}}], "error": ""}'
+
+    output, error = validate_schema_output(answer, _CORRECTABLE_COMMANDS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {
+        "results": [{"command": meant or written, "proof": {"status": 200}}], "error": "",
+    }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"results": [{"command": "id", "proof": {"status": 200}], "error": ""}',
+        '{"results": [{"command": "id", "proof": {"status": 200}}}], "error": ""}',
+        '{"results": [{"command": "id", "proof": {"status": 200}}], "error": ""',
+        '```json\n{"results": [{"command": "id", "proof": {"status": 200}], "error": ""}\n```',
+    ],
+    ids=["missing", "extra", "missing-last", "fenced"],
+)
+def test_misplaced_closing_brackets_are_balanced(answer):
+    output, error = validate_schema_output(answer, _CORRECTABLE_COMMANDS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {"results": [{"command": "id", "proof": {"status": 200}}], "error": ""}
+
+
+def test_text_that_can_be_read_as_optional_members_is_not_corrected():
+    # This can also mean one command whose text ends with the quoted JSON
+    # fragment: run \", \"proof\":{\"status\":\"ok
+    answer = '{"results":[{"command":"run ", "proof":{"status":"ok"}], "error":""}'
+
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+_GAPS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "gaps": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"},
+    },
+    "required": ["gaps", "error"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize("gaps", [
+    '"The labels are "primary", "secondary" in this report"',
+    '"The labels are "primary", "secondary""',
+    '""primary", "secondary" are labels"',
+    '"first", "the "second" one"',
+])
+def test_quotes_that_may_end_a_list_item_are_not_corrected(gaps):
+    answer = '{"gaps":[' + gaps + '],"error":""}'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+@pytest.mark.parametrize("rest", [
+    ' then done","severity":2}}',
+    " and a note after the answer.",
+    "\n```\nDone.",
+])
+def test_an_answer_followed_by_other_text_is_not_corrected(rest):
+    answer = '{"result":{"assessment":"saw "draft","severity":1}}' + rest
+
+    output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+@pytest.mark.parametrize("value", ["result", "other"])
+@pytest.mark.parametrize("shape", [
+    '{"command": "%s", "args": {"text": "a "b" c"}}',
+    '{"command": "say "%s" now", "args": {"result": 1}}',
+])
+def test_a_broken_tool_call_that_mentions_an_answer_field_is_sent_back_to_finish_the_task(shape, value):
+    answer = shape % value
+    _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
+
+
+def test_a_broken_answer_with_an_escaped_top_level_field_gets_the_reshape_repair():
+    answer = r'{"\u0072esult":{"assessment":"the "admin" panel"}}'
+    _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+
+
+def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
+    answer = '{"gaps":["The "admin" label"],"error":""}'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {"gaps": ['The "admin" label'], "error": ""}
+
+
+def test_separate_text_items_that_can_be_one_text_are_not_corrected():
+    # The apparent separator can instead be unescaped quote/comma/quote text.
+    # A missing final brace must not make that choice on the model's behalf.
+    answer = '{"gaps":["first","second"],"error":""'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
+def test_text_and_object_items_that_can_be_one_text_are_not_corrected():
+    item = {
+        "type": ["string", "object"],
+        "properties": {"x": {"type": "string"}},
+        "required": ["x"],
+        "additionalProperties": False,
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "error": {"type": "string"},
+            "gaps": {"type": "array", "items": item},
+        },
+        "required": ["error", "gaps"],
+        "additionalProperties": False,
+    }
+    # The selected reading is ["prefix", {"x": "suffix"}]. Escaping the
+    # apparent separator and balancing the reversed closers instead yields
+    # the schema-valid single item 'prefix",{"x":"suffix'.
+    answer = '{"error":"","gaps":["prefix",{"x":"suffix"}]'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
+def test_text_inside_separate_object_items_that_can_be_one_text_is_not_corrected():
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                    "additionalProperties": False,
+                },
+            },
+            "error": {"type": "string"},
+        },
+        "required": ["items", "error"],
+        "additionalProperties": False,
+    }
+    # The selected reading has two objects. Escaping the apparent boundary
+    # instead gives one object whose text is 'first"},{"text":"second'.
+    answer = '{"items":[{"text":"first"},{"text":"second"}],"error":""'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
+@pytest.mark.parametrize("secret", ["!@#$%^&*()_+-=", "\U0001f511\U0001f512\U0001f4a3", "\u043a\u043b\u044e\u0447"])
+def test_no_log_of_a_broken_answer_shows_its_content(caplog, secret):
+    unrepaired = '{"result": {"assessment": "the "' + secret + '" value"}}'
+    corrected = '{"result": {"assessment": "the "' + secret + '" value", "severity": 1}}'
+
+    with caplog.at_level("INFO"):
+        for answer in (unrepaired, corrected):
+            repair_schema_output(answer, schema=_FINDING_SCHEMA, strict=False, resumable=True,
+                                 run_turn=lambda _prompt: ("", [], None))
+
+    assert len(caplog.records) >= 2
+    assert secret not in caplog.text
+
+
+def test_a_misplaced_bracket_with_two_schema_valid_readings_is_not_corrected():
+    schema = {
+        "type": "object",
+        "properties": {
+            "results": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"status": {"type": "integer"}, "error": {"type": "string"}},
+                    "required": ["status"],
+                    "additionalProperties": False,
+                },
+            },
+            "error": {"type": "string"},
+        },
+        "required": ["results"],
+        "additionalProperties": False,
+    }
+    answer = '{"results": [{"status": 200], "error": "failed"}]}'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
+def test_a_syntax_correction_error_falls_back_to_the_original_validation_error():
+    answer = '{"result": "a "broken" text"}'
+
+    output, error = validate_schema_output(answer, {"$ref": "urn:missing-schema"}, strict=False)
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Cut off inside a text.
+        '{"error": "", "results": [{"command": "id", "proof": {"status": 200}}, {"command": "who',
+        # The text would be split into a member the schema does not have, or into a second copy of one.
+        '{"results": [{"command": "a "b", "note": "c", "proof": {"status": 200}}], "error": ""}',
+        '{"results": [{"command": "a "b", "command": "c", "proof": {"status": 200}}], "error": ""}',
+        # A broken draft before another object.
+        '{"results": [{"command": "a "b" c", "proof": {"status": 200}}], "error": ""}\n{"results": []}',
+    ],
+    ids=["cut-off", "undeclared", "repeated", "draft"],
+)
+def test_a_broken_answer_that_could_mean_something_else_is_not_corrected(answer):
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
 
 
 def test_a_complete_wrong_answer_after_broken_prose_keeps_its_schema_error():
@@ -575,7 +842,7 @@ def test_a_prose_plan_instead_of_an_answer_is_sent_back_to_finish_the_task():
 
 
 def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
-    answer = '```json\n{"result": {"assessment": "the "admin" panel", "severity": 1}}'
+    answer = '```json\n{"result": {"assessment": "the "admin" panel"}}'
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
@@ -584,7 +851,7 @@ def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
 
 def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
     # An unescaped quote deep in a long field: log its position without revealing it.
-    broken = '{"result": {"assessment": "' + "a" * 300 + ' the "admin" panel", "severity": 1}}'
+    broken = '{"result": {"assessment": "' + "a" * 300 + ' the "admin" panel"}}'
 
     with caplog.at_level("WARNING"):
         output, _steps, _raw = repair_schema_output(
