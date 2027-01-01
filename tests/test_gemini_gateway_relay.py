@@ -1710,3 +1710,46 @@ def test_converted_calls_count_as_the_turns_tool_calls(gateway):
         shape = relay.last_answer_shape()
 
     assert shape["function_call"] == 1 and shape["text"] == 0
+
+
+_SNAPSHOT_TURNS = [
+    {"role": "user", "parts": [{"text": "<session_context>..."}, {"text": "notes <state_snapshot>port 22 open</state_snapshot>"}]},
+    {"role": "model", "parts": [{"text": "Got it. Thanks for the additional context!"}]},
+]
+_ASK_SNAPSHOT = {"role": "user", "parts": [{"text": "A previous <state_snapshot> exists in the history.\n\nFirst, reason in "
+                                            "your scratchpad. Then, generate the updated <state_snapshot>."}]}
+_CHECK_SNAPSHOT = {"role": "user", "parts": [{"text": "Critically evaluate the <state_snapshot> you just generated."}]}
+
+
+def _model(text):
+    return {"role": "model", "parts": [{"text": text}]}
+
+
+@pytest.mark.parametrize("contents", [
+    [*_SNAPSHOT_TURNS, _ASK_SNAPSHOT],
+    [*_SNAPSHOT_TURNS, _model(_SNAPSHOT_TURNS[0]["parts"][1]["text"]), _CHECK_SNAPSHOT],
+], ids=["compress", "check"])
+def test_a_snapshot_with_nothing_new_is_kept_without_a_model_call(gateway, contents):
+    base_url, seen, _ = gateway
+    with GeminiGatewayRelay(base_url) as relay:
+        status, _headers, body = _post(
+            f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps({"contents": contents}).encode())
+        usage = relay.take_usage()
+
+    assert status == 200 and seen == [] and usage == []
+    assert json.loads(body)["candidates"][0]["content"] == _model(_SNAPSHOT_TURNS[0]["parts"][1]["text"])
+
+
+@pytest.mark.parametrize("contents", [
+    [{"role": "user", "parts": [{"text": "the task"}]}, _model("working"), _ASK_SNAPSHOT],
+    [*_SNAPSHOT_TURNS, {"role": "user", "parts": [{"text": "Continue the task."}]}, _model("port 80 open"), _ASK_SNAPSHOT],
+    [*_SNAPSHOT_TURNS, _model("<state_snapshot>port 22 and 80 open</state_snapshot>"), _CHECK_SNAPSHOT],
+    [*_SNAPSHOT_TURNS, {"role": "user", "parts": [{"text": "Continue the task."}]}],
+    [*_SNAPSHOT_TURNS[:1], {"role": "model", "parts": [{"functionCall": {"name": "exec", "args": {}}}]}, _ASK_SNAPSHOT],
+], ids=["first-compression", "new-history", "changed-snapshot", "the-task-itself", "a-tool-call"])
+def test_any_other_request_about_a_snapshot_reaches_the_model(gateway, contents):
+    base_url, seen, _ = gateway
+    with GeminiGatewayRelay(base_url) as relay:
+        _post(f"{relay.base_url}/v1beta/models/flash:generateContent", json.dumps({"contents": contents}).encode())
+
+    assert [json.loads(request["body"])["contents"] for request in seen] == [contents]

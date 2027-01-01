@@ -462,46 +462,8 @@ class GeminiCliExecutor:
                 reset_to = 1
             self._conversation = self._conversation[-reset_to:]
 
-        threshold_tokens = self._compaction_threshold_tokens()
-        input_tokens = max(
-            (
-                int(response.get("usage", {}).get("input_tokens", 0) or 0)
-                for response in raw_result.raw_responses
-                if isinstance(response, dict) and isinstance(response.get("usage"), dict)
-            ),
-            default=0,
-        )
-        if (
-            threshold_tokens > 0
-            and input_tokens >= threshold_tokens
-            and not str(output or "").strip().lower().startswith("error:")
-        ):
-            log_event(
-                "agent_compaction_triggered",
-                payload={
-                    "backend": "gemini",
-                    "input_tokens": input_tokens,
-                    "threshold_tokens": threshold_tokens,
-                    "max_context_tokens": self._max_context_tokens,
-                },
-                task_session_id=current_session_id() or "",
-                run_label=current_run_label() or "",
-            )
-            compacted = self.compact_for_resume()
-            raw_result.raw_responses.extend(compacted.raw_responses)
-            log_event(
-                "agent_compaction_completed" if compacted.succeeded else "agent_compaction_failed",
-                payload={
-                    "backend": "gemini",
-                    "method": compacted.method,
-                    "input_tokens": input_tokens,
-                    "threshold_tokens": threshold_tokens,
-                    "error": compacted.error[:500],
-                },
-                task_session_id=current_session_id() or "",
-                run_label=current_run_label() or "",
-            )
-
+        # The next turn, if there is one, compresses the conversation before its model calls
+        # (model.compressionThreshold): doing it here would also pay for it after the last answer.
         return {
             "output": output,
             "intermediate_steps": steps,

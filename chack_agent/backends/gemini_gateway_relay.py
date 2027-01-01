@@ -103,6 +103,11 @@ if os.environ.get("CHACK_GEMINI_RELAY_LOG_CALLS") == "1":
 _STREAM_METHOD = ":streamGenerateContent"
 _UNARY_METHOD = ":generateContent"
 _CHUNK_BYTES = 64 * 1024
+# Gemini CLI's own words around a history it compressed, and in its two compression requests.
+_SNAPSHOT = "<state_snapshot>"
+_SNAPSHOT_TAKEN = [{"text": "Got it. Thanks for the additional context!"}]
+_COMPRESS = "generate the updated <state_snapshot>"
+_CHECK_SNAPSHOT = "Critically evaluate the <state_snapshot>"
 # Errors of writing to a client that has gone away.
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
@@ -658,6 +663,31 @@ class _Reply(NamedTuple):
     timed_out: bool = False
 
 
+def _same_snapshot_reply(request_body: bytes | None) -> _Reply | None:
+    """The snapshot itself, for a compression request that holds nothing else; None for any other request.
+
+    Gemini CLI compresses what precedes the last user message that is not a tool result. Once the tool calls after that
+    message pass the threshold by themselves, it asks before every turn for a new summary of the summary it already
+    has, then for a check of it: two long model calls that free nothing and lose detail each time.
+    """
+    if not request_body or _SNAPSHOT.encode() not in request_body:
+        return None
+    try:
+        contents = json.loads(request_body)["contents"]
+        if len(contents) not in (3, 4) or contents[1]["role"] != "model" or contents[1]["parts"] != _SNAPSHOT_TAKEN:
+            return None
+        snapshot, asked = contents[0]["parts"][-1]["text"], contents[-1]["parts"][-1]["text"]
+        if _SNAPSHOT not in snapshot or not (
+            _COMPRESS in asked if len(contents) == 3
+            else _CHECK_SNAPSHOT in asked and contents[2]["parts"] == [{"text": snapshot}]
+        ):
+            return None
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    answer = {"candidates": [{"content": {"role": "model", "parts": [{"text": snapshot}]}, "finishReason": "STOP", "index": 0}]}
+    return _Reply(200, {"Content-Type": "application/json"}, json.dumps(answer).encode("utf-8"))
+
+
 def _error_reply(code: int, status: str, message: str) -> _Reply:
     error = {"error": {"code": code, "status": status, "message": message}}
     return _Reply(code, {"Content-Type": "application/json"}, json.dumps(error).encode("utf-8"))
@@ -1168,6 +1198,10 @@ class GeminiGatewayRelay:
             self._forward_stream(handler, url, body, headers)
             return
         if urllib.parse.urlsplit(url).path.endswith(_UNARY_METHOD):
+            if (same := _same_snapshot_reply(body)) is not None:
+                _LOGGER.debug("Gemini CLI asked to compress only its last snapshot; kept it without a model call")
+                self._send(handler, same.status, same.headers, same.body)
+                return
             # A model answer: read it whole to count its tokens before the CLI gets it.
             self._forward_stream(handler, url, body, headers, streaming=False)
             return

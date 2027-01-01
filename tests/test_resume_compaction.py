@@ -1,4 +1,7 @@
+import json
 from types import SimpleNamespace
+
+import pytest
 
 from chack_agent.backends import build_executor
 from chack_agent.config import load_config
@@ -81,7 +84,7 @@ def test_gemini_compaction_uses_compress_command():
     assert calls == ["/compress"]
 
 
-def test_gemini_compacts_after_turn_crosses_configured_threshold():
+def test_gemini_leaves_compaction_to_the_next_turn_after_the_last_answer():
     executor = GeminiCliExecutor.__new__(GeminiCliExecutor)
     executor._max_turns = 0
     executor._conversation = []
@@ -103,8 +106,8 @@ def test_gemini_compacts_after_turn_crosses_configured_threshold():
     result = executor.invoke({"input": "Question"})
 
     assert result["output"] == "Answer"
-    assert calls == ["Question", "/compress"]
-    assert len(result["raw_result"].raw_responses) == 2
+    assert calls == ["Question"]
+    assert len(result["raw_result"].raw_responses) == 1
 
 
 def test_copilot_compaction_uses_manual_command_with_focus():
@@ -338,15 +341,8 @@ def test_gemini_compacts_at_the_context_window_set_in_the_agent_config(tmp_path,
         memory_max_messages=4,
         memory_reset_to_messages=2,
     )
-    executor._gemini_session_id = "session-1"
-    calls = []
-    executor._run_gemini = lambda prompt: (
-        calls.append(prompt) or ("Compressed" if prompt == "/compress" else "Answer"),
-        [],
-        _raw_result(),
-    )
+    executor._write_gemini_settings(str(tmp_path / "gemini-home"))
 
-    result = executor.invoke({"input": "Question"})
-
-    assert result["output"] == "Answer"
-    assert calls[-1] == "/compress"
+    settings = json.loads((tmp_path / "gemini-home" / ".gemini" / "settings.json").read_text())
+    # The CLI takes it as a fraction of the window it assumes for the model.
+    assert settings["model"]["compressionThreshold"] * 1_048_576 == pytest.approx(10)
