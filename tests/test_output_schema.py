@@ -906,6 +906,7 @@ _ITEM = '{"id":"a1","verdict":"real","reason":"%s"}' % ("long reason " * 30)
     ('{"results":[' + _ITEM + '];"setup":{"kind":"local"},"error":""}', ';"setup"'),
     ('{"results":[' + _ITEM + ']},"setup":{"kind":"local"},"error":""}', ',"setup"'),
     ('{"results":[' + _ITEM + ']}]} "setup":{"kind":"local"},"error":""}', ']} "setup"'),
+    ('{"results":[' + _ITEM + ']},setup:{"kind":"local"},error:""}', ',setup'),
 ])
 def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it_did_write(answer, broken_at):
     output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
@@ -1039,6 +1040,10 @@ def test_an_unquoted_answer_field_after_nested_arguments_gets_the_reshape_repair
     ('{"command":"run" "args":{"result":{},"text":"done"}}', True),
     ('{"command":"run","args":{"result":{},"text":"the "last" one"} "note":1}', True),
     ('{"command":"run","args":{"result":{},"text":"done"}}', True),
+    ('{"command":"run","args":{"text":done","result":{}}}', True),
+    ('{"command":"run","args":{"text":done"},"result":{}}', False),
+    ('{"command":"run","args":{"text":"done"],"result":{}}}', True),
+    ('{"command":"run","args":{"text":"done},"result":{}}', False),
 ])
 def test_only_a_field_of_the_reply_itself_makes_a_broken_reply_an_answer(answer, unfinished):
     _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)

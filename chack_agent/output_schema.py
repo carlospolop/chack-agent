@@ -581,24 +581,36 @@ def _declares_every_member(data: Any, schema: Any) -> bool:
 # A text, a bracket or a bare word. A quote ends its text only where JSON can go on
 # after it, so that unescaped quotes inside a text do not open or close anything.
 _LOOSE_TOKEN = re.compile(
-    r'"(?:\\.|[^"\\]|"(?!\s*(?:[:,}\]]|$)|\s+"))*(?:"|$)|[{}\[\]]|[^\s{}\[\],:"]+', re.DOTALL
+    r'"(?:\\.|[^"\\]|"(?!\s*(?:[:,}\]]|$)|\s+"))*(?:"|$)'
+    r'|[^\s{}\[\],:"]+"(?=\s*[,}\]])|[{}\[\]]|[^\s{}\[\],:"]+', re.DOTALL
 )
-_MEMBER_AFTER_CLOSE = re.compile(r'[}\]\s]*,?\s*"(?:[^"\\]|\\.)*"\s*:')
+_MEMBER_AFTER_CLOSE = re.compile(
+    r'[}\]\s]*,?\s*(?:"(?:[^"\\]|\\.)*"|[^\s{}\[\],:"]+)\s*:'
+)
+_MISSING_VALUE_QUOTE_BEFORE_MEMBER = re.compile(
+    r'(:\s*"(?:\\.|[^"\\])*)([}\]])(?=\s*,?\s*(?:"(?:[^"\\]|\\.)*"|[^\s{}\[\],:"]+)\s*:)'
+)
 _CLOSED_EARLY = "The object ends before its last fields"
 
 
 def _root_keys(text: str) -> set[str]:
     """The field names of the outer object of a broken reply, whatever separators it lacks."""
     keys: set[str] = set()
-    depth = 0
+    # Reveal a container boundary swallowed by a missing value quote. This is
+    # only for key collection; the answer itself remains invalid JSON.
+    text = _MISSING_VALUE_QUOTE_BEFORE_MEMBER.sub(r'\1"\2', text)
+    stack: list[str] = []
     for token in _LOOSE_TOKEN.finditer(text):
         word = token.group()
         if word in _CLOSERS:
-            depth += 1
+            stack.append(word)
         elif word in "}]":
-            # What follows a bracket too many still belongs to the outer object.
-            depth = max(depth - 1, 1)
-        elif depth == 1 and _KEY_FOLLOWS.match(text, token.end()):
+            matching = "{" if word == "}" else "["
+            if len(stack) > 1 and stack[-1] == matching:
+                stack.pop()
+            # Ignore a mismatched closer, and keep the root open so fields after
+            # an extra root closer are still recognized as root fields.
+        elif stack == ["{"] and _KEY_FOLLOWS.match(text, token.end()):
             try:
                 keys.add(str(_LENIENT_DECODER.decode(word)))
             except json.JSONDecodeError:
