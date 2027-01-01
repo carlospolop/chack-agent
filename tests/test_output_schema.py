@@ -154,13 +154,74 @@ def test_a_broken_answer_reports_its_syntax_error_not_its_fragments_shape():
     # The unescaped quotes break the whole answer; the nested proof object
     # still parses but is not the answer, so its missing fields must not be
     # what the model is asked to fix.
-    answer = '{"results": [{"command": "echo "hi"", "proof": {"status": 200}}], "error": ""}'
+    answer = '{"results": [{"command": "echo "hi"", "proof": {"status": 200}}]}'
 
     output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
 
     assert output == answer
     assert error.startswith("Invalid JSON output: Expecting ',' delimiter")
     assert "required property" not in error
+
+
+@pytest.mark.parametrize(
+    "written, meant",
+    [
+        # Quotes inside a text: a word, one at its end, a JSON sample, one before a comma.
+        ('echo "hi" done', None),
+        ('echo "hi"', None),
+        ('got {"status":"ok"} and {"a":["b"]}', None),
+        ('got {"status":"ok"}', None),
+        ('sent "a", then "b": both failed', None),
+        # A correct escape next to a missing one.
+        (r'grep \"x\" "y"', 'grep "x" "y"'),
+    ],
+)
+def test_unescaped_quotes_inside_a_text_are_read_as_text(written, meant):
+    answer = '{"results": [{"command": "' + written + '", "proof": {"status": 200}}], "error": ""}'
+
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {
+        "results": [{"command": meant or written, "proof": {"status": 200}}], "error": "",
+    }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"results": [{"command": "id", "proof": {"status": 200}], "error": ""}',
+        '{"results": [{"command": "id", "proof": {"status": 200}}}], "error": ""}',
+        '{"results": [{"command": "id", "proof": {"status": 200}}], "error": ""',
+        '```json\n{"results": [{"command": "id", "proof": {"status": 200}], "error": ""}\n```',
+    ],
+    ids=["missing", "extra", "missing-last", "fenced"],
+)
+def test_misplaced_closing_brackets_are_balanced(answer):
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert error == ""
+    assert json.loads(output) == {"results": [{"command": "id", "proof": {"status": 200}}], "error": ""}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Cut off inside a text.
+        '{"error": "", "results": [{"command": "id", "proof": {"status": 200}}, {"command": "who',
+        # The text would be split into a member the schema does not have, or into a second copy of one.
+        '{"results": [{"command": "a "b", "note": "c", "proof": {"status": 200}}], "error": ""}',
+        '{"results": [{"command": "a "b", "command": "c", "proof": {"status": 200}}], "error": ""}',
+        # A broken draft before another object.
+        '{"results": [{"command": "a "b" c", "proof": {"status": 200}}], "error": ""}\n{"results": []}',
+    ],
+    ids=["cut-off", "undeclared", "repeated", "draft"],
+)
+def test_a_broken_answer_that_could_mean_something_else_is_not_corrected(answer):
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
 
 
 def test_a_complete_wrong_answer_after_broken_prose_keeps_its_schema_error():
@@ -575,7 +636,7 @@ def test_a_prose_plan_instead_of_an_answer_is_sent_back_to_finish_the_task():
 
 
 def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
-    answer = '```json\n{"result": {"assessment": "the "admin" panel", "severity": 1}}'
+    answer = '```json\n{"result": {"assessment": "the "admin" panel"}}'
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
@@ -584,7 +645,7 @@ def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
 
 def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
     # An unescaped quote deep in a long field: log its position without revealing it.
-    broken = '{"result": {"assessment": "' + "a" * 300 + ' the "admin" panel", "severity": 1}}'
+    broken = '{"result": {"assessment": "' + "a" * 300 + ' the "admin" panel"}}'
 
     with caplog.at_level("WARNING"):
         output, _steps, _raw = repair_schema_output(
@@ -596,6 +657,7 @@ def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
     assert f"{len(broken)} chars" in first
     assert "invalid JSON near character" in first
     assert "the \"admin\" panel" not in first
+    assert "shaped like" in first and '"aaaaa" aaaaa' in first
     assert len(first) < 600
     assert second.endswith("(answer: empty reply)")
 

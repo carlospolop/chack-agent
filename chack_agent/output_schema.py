@@ -449,6 +449,124 @@ def _scan_json_values(output: str) -> tuple[list[Any], json.JSONDecodeError | No
     return values, broken[1] if nested else None
 
 
+_CLOSERS = {"{": "}", "[": "]"}
+_KEY_FOLLOWS = re.compile(r'\s*:')
+# Closing brackets end a string only when the answer goes on or ends after them;
+# a quoted JSON sample inside a text has more text or a quote there.
+_CLOSE_FOLLOWS = r'(?:[}\]]\s*)+(?:,\s*["{\[]|```|$)|$'
+_MEMBER_FOLLOWS = re.compile(r'\s*(?:,\s*"(?:[^"\\]|\\.)*"\s*:|' + _CLOSE_FOLLOWS + ")")
+_ITEM_FOLLOWS = re.compile(r'\s*(?:,\s*(?:["{\[\-\d]|true|false|null)|' + _CLOSE_FOLLOWS + ")")
+
+
+def _mend_json_syntax(text: str, *, extra_closer: bool) -> str:
+    """Escape quotes that cannot end their string and balance the closing brackets.
+
+    ``text`` starts at the opening brace of the answer. Both mistakes are common
+    when a model writes a long answer that quotes code or JSON output. A closing
+    bracket that does not fit is either one too many (``extra_closer``) or the
+    sign that the ones before it are missing. This is a
+    guess at what was meant: a caller must check the result against the schema.
+    """
+    out: list[str] = []
+    # Each open container, with whether an object is waiting for a key.
+    stack: list[list[Any]] = []
+    index, in_string, is_key = 0, False, False
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if in_string:
+            if char == "\\":
+                out.append(text[index - 1:index + 1])
+                index += 1
+                continue
+            if char == '"':
+                follows = _KEY_FOLLOWS if is_key else _MEMBER_FOLLOWS if stack[-1][0] == "{" else _ITEM_FOLLOWS
+                if not follows.match(text, index):
+                    out.append('\\"')
+                    continue
+                in_string = False
+            out.append(char)
+            continue
+        if char == '"':
+            in_string, is_key = True, stack[-1][0] == "{" and stack[-1][1]
+        elif char in _CLOSERS:
+            stack.append([char, True])
+        elif char in "}]":
+            if all(_CLOSERS[opener] != char for opener, _ in stack):
+                continue  # Nothing it could close.
+            closes_next = text[index:index + 200].lstrip()[:1] == _CLOSERS[stack[-1][0]]
+            if extra_closer and _CLOSERS[stack[-1][0]] != char and closes_next:
+                continue
+            while _CLOSERS[stack[-1][0]] != char:
+                out.append(_CLOSERS[stack.pop()[0]])
+            stack.pop()
+        elif char == ":":
+            stack[-1][1] = False
+        elif char == ",":
+            stack[-1][1] = True
+        out.append(char)
+        if not stack:
+            break
+    rest = text[index:].lstrip("}] \t\r\n")
+    if in_string or rest.startswith(",") or _OBJECT_START.search(rest):
+        # Cut off inside a text, closed before its last member, or followed by
+        # another object that may be the real answer: what was meant cannot be known.
+        return text
+    return "".join(out + [_CLOSERS[opener] for opener, _ in reversed(stack)])
+
+
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("duplicate member")
+    return members
+
+
+_MENDED_DECODER = json.JSONDecoder(strict=False, object_pairs_hook=_unique_members)
+
+
+def _declares_every_member(data: Any, schema: Any) -> bool:
+    """Whether the schema names each object member, so no text was split into new ones."""
+    if not isinstance(schema, dict):
+        return True
+    if isinstance(data, list):
+        return all(_declares_every_member(item, schema.get("items")) for item in data)
+    if not isinstance(data, dict) or not isinstance(schema.get("properties"), dict):
+        return True
+    properties = schema["properties"]
+    return all(key in properties and _declares_every_member(value, properties[key]) for key, value in data.items())
+
+
+def _broken_answer(output: str) -> tuple[str, json.JSONDecodeError] | None:
+    """The reply from its opening brace and why it does not parse, when the reply itself is a broken object."""
+    text = str(output or "").strip()
+    text = text.removeprefix("```json").removeprefix("```").lstrip()
+    if not _OBJECT_START.match(text):
+        return None
+    text = _escape_stray_backslashes(text)
+    try:
+        _LENIENT_DECODER.raw_decode(text)
+    except json.JSONDecodeError as exc:
+        return text, exc
+    return None
+
+
+def _mended_answer(text: str, schema: dict[str, Any]) -> str:
+    """The broken answer as JSON that matches the schema exactly, or "" when mending it would be a guess."""
+    import jsonschema  # type: ignore
+
+    readings: list[Any] = []
+    for extra_closer in (False, True):
+        try:
+            data = _MENDED_DECODER.decode(_mend_json_syntax(text, extra_closer=extra_closer))
+            jsonschema.validate(instance=data, schema=schema)
+        except (ValueError, IndexError, RecursionError, jsonschema.ValidationError, jsonschema.SchemaError):
+            continue
+        if _declares_every_member(data, schema) and data not in readings:
+            readings.append(data)
+    return json.dumps(readings[0], ensure_ascii=False) if len(readings) == 1 else ""
+
+
 def extract_last_json_value(output: str) -> Any | None:
     """The last complete JSON object or array embedded anywhere in ``output``."""
     values = _scan_json_values(output)[0]
@@ -579,6 +697,18 @@ def validate_schema_output(
             return json.dumps(validator.validate_json(candidate), ensure_ascii=False), ""
         except Exception as exc:
             errors.append(exc)
+    broken_answer = _broken_answer(output)
+    if broken_answer is not None:
+        mended = _mended_answer(broken_answer[0], loaded)
+        if mended:
+            try:
+                answer = json.dumps(validator.validate_json(mended), ensure_ascii=False)
+            except Exception:  # noqa: BLE001 - the reported error is the one of the answer as given
+                pass
+            else:
+                _LOGGER.info("Corrected the JSON syntax of an answer: %s (answer: %s)",
+                             short_schema_error(broken_answer[1]), answer_excerpt(output))
+                return answer, ""
     if broken is not None:
         # The only parsable value is a fragment of the answer; its schema
         # errors would send the model after fields it did write.
@@ -658,7 +788,10 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
     fields = (loaded or {}).get("properties")
     if not isinstance(fields, dict) or not fields:
         return False
-    answer = extract_last_json_value(text)
+    values, broken = _scan_json_values(text)
+    if (broken is not None or _broken_answer(text) is not None) and any(f'"{field}"' in text for field in fields):
+        return False  # A malformed answer: the values that parse are only fragments of it.
+    answer = values[-1] if values else None
     if answer is None:
         # A reply that starts as JSON but breaks is a malformed answer; one that starts as prose is not an answer.
         return not text.removeprefix("```json").removeprefix("```").lstrip().startswith(("{", "["))
@@ -666,7 +799,7 @@ def _shares_no_answer_field(output: str, schema: Any) -> bool:
 
 
 def answer_excerpt(output: str) -> str:
-    """Describe answer size and parse position without logging answer content."""
+    """Describe answer size and where parsing stopped; letters and digits are masked so no answer content is logged."""
     text = str(output or "")
     if not text.strip():
         return "empty reply"
@@ -677,7 +810,10 @@ def answer_excerpt(output: str) -> str:
         position = None
     except json.JSONDecodeError as exc:
         position = start + exc.pos
-    return f"{len(text)} chars, invalid JSON near character {position}" if position is not None else f"{len(text)} chars"
+    if position is None:
+        return f"{len(text)} chars"
+    around = re.sub(r"[^\W_]", "a", text[max(0, position - 20):position + 20])
+    return f"{len(text)} chars, invalid JSON near character {position}, shaped like {around!r}"
 
 
 def is_backend_error_output(output: str) -> bool:
