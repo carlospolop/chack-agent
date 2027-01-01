@@ -502,3 +502,62 @@ def test_an_answer_larger_than_the_output_pipe_arrives_whole(monkeypatch, tmp_pa
 
     assert len(answer) > 200_000
     assert output == answer
+
+
+def test_a_long_tool_loop_is_compressed_once_per_continuation(monkeypatch, tmp_path):
+    """Tool calls that pass the threshold by themselves made the CLI summarize its own last summary before every turn."""
+    asked: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+            request = json.loads(raw)
+            last = json.dumps(request["contents"][-1])
+            tools = [d["name"] for tool in request.get("tools") or [] for d in tool.get("functionDeclarations") or []]
+            if "generate the updated <state_snapshot>" in last or "Critically evaluate" in last:
+                asked.append("summary")
+                part = {"text": f"<state_snapshot>summary {len(asked)}</state_snapshot>"}
+            elif asked.count("turn") == 14:
+                part = {"text": "finished"}
+            else:
+                asked.append("turn")
+                part = {"functionCall": {"name": next(name for name in tools if name.endswith("exec")),
+                                         "args": {"command": f"echo {len(asked)}; printf 'x%.0s' $(seq 3000)"}}}
+            body = json.dumps({"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}],
+                               "usageMetadata": {"promptTokenCount": len(raw) // 4, "candidatesTokenCount": 20}}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GEMINI_CLI_PATH", GEMINI)
+    monkeypatch.setenv("CHACK_GEMINI_HOME", str(tmp_path / "gemini-home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CHACK_EXEC_CWD", str(tmp_path))
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI"):
+        monkeypatch.delenv(name, raising=False)
+    _litellm_catalog(monkeypatch, "corp/flash", "openai/flash")
+    config = _litellm_config("corp/flash", f"http://127.0.0.1:{server.server_address[1]}", llm_gateway_type="litellm")
+    config.model.max_context_tokens, config.agent.compaction_threshold_ratio = 2_000, 0.5
+    config.agent.gemini_run_turns, config.session.max_turns = 5, 30
+    try:
+        executor = build_executor(
+            config, system_prompt=SYSTEM_PROMPT, max_turns=30, memory_max_messages=10, memory_reset_to_messages=5
+        )
+        result = executor.invoke({"input": "Run the checks, then say finished."})
+        answered = asked.count("summary")
+        executor.invoke({"input": "Say finished again."})
+    finally:
+        server.shutdown()
+        llm_gateway._CATALOG_CACHE.clear()
+
+    assert "finished" in result["output"] and asked.count("turn") == 14
+    # Three CLI runs: the second and third each summarize what came before them, and check that summary.
+    # Nothing is summarized after the last answer; a later turn of the session summarizes first.
+    assert (answered, asked.count("summary")) == (4, 6)
