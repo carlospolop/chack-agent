@@ -262,6 +262,17 @@ def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
     assert json.loads(output) == {"gaps": ['The "admin" label'], "error": ""}
 
 
+def test_separate_text_items_that_can_be_one_text_are_not_corrected():
+    # The apparent separator can instead be unescaped quote/comma/quote text.
+    # A missing final brace must not make that choice on the model's behalf.
+    answer = '{"gaps":["first","second"],"error":""'
+
+    output, error = validate_schema_output(answer, _GAPS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
+
+
 @pytest.mark.parametrize("secret", ["!@#$%^&*()_+-=", "\U0001f511\U0001f512\U0001f4a3", "\u043a\u043b\u044e\u0447"])
 def test_no_log_of_a_broken_answer_shows_its_content(caplog, secret):
     unrepaired = '{"result": {"assessment": "the "' + secret + '" value"}}'

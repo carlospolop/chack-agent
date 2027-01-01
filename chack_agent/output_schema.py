@@ -543,8 +543,13 @@ _MENDED_DECODER = json.JSONDecoder(strict=False, object_pairs_hook=_unique_membe
 
 
 def _declares_every_member(data: Any, schema: Any) -> bool:
-    """Whether every object member is explicitly required, so text cannot be split into optional members."""
+    """Whether repaired structure has only required members and no ambiguous text-item boundary."""
     if isinstance(data, list):
+        # Adjacent text items can also be one text containing the apparent
+        # separator (foo\",\"bar). If another syntax error made the answer
+        # reach this correction path, there is no way to distinguish the two.
+        if sum(isinstance(item, str) for item in data) > 1:
+            return False
         items = schema.get("items") if isinstance(schema, dict) else None
         return all(_declares_every_member(item, items) for item in data)
     if not isinstance(data, dict) or not data:
