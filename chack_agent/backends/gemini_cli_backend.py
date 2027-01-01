@@ -29,6 +29,7 @@ from chack_tools.task_steps_manager_state import (
 from chack_tools.telemetry import log_event
 from chack_tools.tool_usage_state import effective_max_tools_used
 
+from ..expected_failures import is_provider_refusal
 from ..config import ChackConfig
 from ..live_cost_state import report_live_usage
 from ..output_schema import repair_schema_output
@@ -246,6 +247,8 @@ class _RawResult:
     raw_responses: list[Any]
     time_to_first_token_seconds: float | None = None
     time_to_first_token_source: str = "unavailable"
+    # The provider's own event refused the run; never read from the output, which may quote the model.
+    refused: bool = False
 
 
 def bound_node_heap(env: dict[str, str]) -> None:
@@ -962,7 +965,7 @@ class GeminiCliExecutor:
                         return (
                             f"ERROR: Gemini result error: {error_msg}",
                             steps,
-                            _RawResult(raw_responses=raw_responses),
+                            _RawResult(raw_responses=raw_responses, refused=is_provider_refusal(error_msg, trusted_text=True)),
                         )
                     break
 

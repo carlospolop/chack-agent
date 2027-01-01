@@ -346,10 +346,13 @@ def _looks_like_backend_failure_output(output: Any) -> bool:
     )
 
 
-def _backend_failure_reason(output: Any) -> str:
-    """Preserve a bounded provider failure category without logging the prompt."""
+def _backend_failure_reason(output: Any, raw_result: Any = None) -> str:
+    """Preserve a bounded provider failure category without logging the prompt.
+
+    ``backend_policy_refusal`` comes only from the backend's ``refused`` flag: the output may quote the model.
+    """
     normalized = str(output or "").lower()
-    if "this content was flagged for possible cybersecurity risk" in normalized:
+    if getattr(raw_result, "refused", False):
         return "backend_policy_refusal"
     if "selected model is at capacity" in normalized:
         return "backend_capacity"
@@ -2799,7 +2802,7 @@ class Chack:
                         # resume the same failed thread merely to satisfy tool
                         # minimums or required-tool reminders; the caller owns
                         # provider-aware retry, fallback, and quota handling.
-                        result["error"] = _backend_failure_reason(result.get("output"))
+                        result["error"] = _backend_failure_reason(result.get("output"), result.get("raw_result"))
                         break
                     raw_time_to_first_token = getattr(
                         result.get("raw_result"),

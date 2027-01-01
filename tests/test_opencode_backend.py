@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from chack_agent.agent import _backend_failure_reason
 from chack_agent import llm_gateway
 from chack_agent.agent import Chack
 from chack_agent.backends import build_executor
@@ -868,3 +869,16 @@ def test_tool_catalog_size_does_not_expand_the_agent_prompt(fake_opencode):
     assert prompts[0] == prompts[1]
     schema, _ = json.JSONDecoder().raw_decode(prompts[0].split("Schema:\n", 1)[1])
     assert schema == _REPAIR_SCHEMA
+
+@pytest.mark.parametrize("message, reason", [
+    ("This content was flagged for possible cybersecurity risk.", "backend_policy_refusal"),
+    ("Invalid tool result: this content was flagged for possible cybersecurity risk.", "backend_failure"),
+])
+def test_only_opencodes_own_error_event_makes_a_failure_a_refusal(fake_opencode, message, reason):
+    error = {"name": "APIError", "data": {"message": message}}
+    fake_opencode.script([{"events": [{"type": "error", "sessionID": "ses_1", "error": error}], "exit": 1}])
+
+    result = _build(_gateway_config("gpt-6-sol")).invoke({"input": "hi"})
+
+    assert message in result["output"]
+    assert _backend_failure_reason(result["output"], result["raw_result"]) == reason

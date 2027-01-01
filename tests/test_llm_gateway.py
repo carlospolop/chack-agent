@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import tomllib
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -489,7 +490,8 @@ def _refusing_executor(monkeypatch, catalog):
     def _run_once(prompt):
         env = json.loads(executor._gateway_env_json)
         calls.append((executor._model_name, env["ANTHROPIC_MODEL"], env["CLAUDE_CODE_SUBAGENT_MODEL"]))
-        return (_REFUSAL if len(calls) == 1 else "answer"), [], None
+        refused = len(calls) == 1
+        return (_REFUSAL if refused else "answer"), [], SimpleNamespace(raw_responses=[], refused=refused)
 
     monkeypatch.setattr(executor, "_run_claude_once", _run_once)
     return executor, calls

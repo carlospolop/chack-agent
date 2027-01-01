@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
 
 from chack_agent import Chack
 from chack_agent.config import (
@@ -185,13 +188,14 @@ def test_backend_failure_does_not_resume_to_satisfy_tool_requirements():
     assert result.completion_tokens == 0
 
 
-def test_policy_refusal_retains_provider_reason_without_resuming():
+@pytest.mark.parametrize("refused, reason", [(True, "backend_policy_refusal"), (False, "backend_failure")])
+def test_policy_refusal_is_the_backends_decision_and_never_read_from_the_output(refused, reason):
     failure = (
         "ERROR: Codex exec failed (exit=1).\n"
         "This content was flagged for possible cybersecurity risk."
     )
     executor = _Executor([
-        {"output": failure, "intermediate_steps": [], "raw_result": None},
+        {"output": failure, "intermediate_steps": [], "raw_result": SimpleNamespace(raw_responses=[], refused=refused)},
         {"output": "must not run", "intermediate_steps": [], "raw_result": None},
     ])
     agent = _TestChack(executor, _config(min_tools_used=2))
@@ -199,7 +203,7 @@ def test_policy_refusal_retains_provider_reason_without_resuming():
     result = agent.run("policy-refusal", "inspect the repository")
 
     assert executor.calls == 1
-    assert result.error == "backend_policy_refusal"
+    assert result.error == reason
 
 
 def test_model_capacity_retains_provider_reason_without_resuming():

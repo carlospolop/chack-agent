@@ -13,25 +13,26 @@ _LIMIT = r"(?:(?:usage|session|weekly) )?limit"
 # Each alternative is the opening sentence of a provider message, matched from
 # the start of the error up to the end of that sentence. An internal error that
 # only mentions a limit or a policy is therefore never taken for a decision.
-_PROVIDER_DECISION = re.compile(
-    r"(?:(?:api )?error: |claude returned an error[:.] )*"
-    r"(?:"
-    # The provider's policy refused the request.
-    r"this content was flagged for possible cybersecurity risk"
+_PREFIX = r"(?:(?:api ?)?error: |claude returned an error[:.] )*"
+_END = r"(?=\s*(?:$|[.,;·|(])| for \S| to access the )"
+# The provider's policy refused the request.
+_REFUSAL = (
+    r"(?:this content was flagged for possible cybersecurity risk"
     r"|this request (?:was|has been) (?:blocked|flagged) (?:by|under) (?:our|the) cybersecurity safety policy"
     r"|(?:\S+ )?safeguards flagged this message(?: for [^.]{1,80})?"
-    r"|provider content filter stopped the response"
-    # The account or model has no capacity left.
-    rf"|you(?:'ve|’ve| have) (?:hit|reached|exceeded) (?:your|the) {_LIMIT}"
+    r"|provider content filter stopped the response)"
+)
+# The account or model has no capacity left.
+_CAPACITY = (
+    rf"(?:you(?:'ve|’ve| have) (?:hit|reached|exceeded) (?:your|the) {_LIMIT}"
     r"|you exceeded your current quota"
     rf"|(?:(?:the|your|claude ai) )?(?:usage|session) limit (?:has been )?(?:reached|exceeded)"
     r"|quota exceeded"
     r"|(?:your )?credit balance is (?:too )?low"
-    r"|selected model is at capacity"
-    r")"
-    r"(?=\s*(?:$|[.,;·|(])| for \S| to access the )",
-    re.IGNORECASE,
+    r"|selected model is at capacity)"
 )
+_PROVIDER_REFUSAL = re.compile(_PREFIX + _REFUSAL + _END, re.IGNORECASE)
+_PROVIDER_DECISION = re.compile(f"{_PREFIX}(?:{_REFUSAL}|{_CAPACITY}){_END}", re.IGNORECASE)
 
 
 def _provider_message(error: object, *, trusted_text: bool) -> str:
@@ -61,5 +62,12 @@ def is_provider_decision(error: object, *, trusted_text: bool = False) -> bool:
     local failure can quote a provider message. Unknown wording is not a decision.
     """
     return _PROVIDER_DECISION.match(
+        _provider_message(error, trusted_text=trusted_text)
+    ) is not None
+
+
+def is_provider_refusal(error: object, *, trusted_text: bool = False) -> bool:
+    """Whether a provider decision is a policy refusal; provenance works as in :func:`is_provider_decision`."""
+    return _PROVIDER_REFUSAL.match(
         _provider_message(error, trusted_text=trusted_text)
     ) is not None

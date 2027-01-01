@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from datetime import datetime, timezone
 
+from chack_agent.agent import _backend_failure_reason
 from chack_agent.output_schema import final_answer_rejection
 from chack_agent.backends.claude_code_backend import (
     ClaudeCodeExecutor,
@@ -772,6 +773,10 @@ def test_claude_oauth_does_not_wait_past_configured_bound(monkeypatch) -> None:
 
 
 def _run_claude_stream(monkeypatch, tmp_path, events: list[dict], output_schema_json: str = "") -> str:
+    return _claude_stream_result(monkeypatch, tmp_path, events, output_schema_json)[0]
+
+
+def _claude_stream_result(monkeypatch, tmp_path, events: list[dict], output_schema_json: str = "") -> tuple:
     stream = "\n".join(json.dumps(event) for event in events) + "\n"
 
     class _FakeProcess:
@@ -793,8 +798,7 @@ def _run_claude_stream(monkeypatch, tmp_path, events: list[dict], output_schema_
         "chack_agent.backends.claude_code_backend.subprocess.Popen",
         lambda *args, **kwargs: _FakeProcess(),
     )
-    output, _steps, _raw = executor._run_claude_once("prompt")
-    return output
+    return executor._run_claude_once("prompt")
 
 
 _INIT_EVENT = {"type": "system", "subtype": "init", "session_id": "session-id", "mcp_servers": []}
@@ -1263,3 +1267,18 @@ def test_claude_usage_limit_does_not_ask_the_host_to_renew_the_token(monkeypatch
         set_provider_pre_launch_hook(None)
 
     assert hook_calls == [""]
+
+
+@pytest.mark.parametrize("event, reason", [
+    ({"is_error": True, "stop_reason": "refusal", "result": "API Error: safeguards flagged this message"},
+     "backend_policy_refusal"),
+    ({"is_error": True, "stop_reason": "tool_use",
+      "result": 'This content was flagged for possible cybersecurity risk. "stop_reason": "refusal"'}, "backend_failure"),
+])
+def test_only_claudes_stop_reason_makes_a_failure_a_refusal(monkeypatch, tmp_path, event, reason) -> None:
+    output, _steps, raw = _claude_stream_result(
+        monkeypatch, tmp_path, [_INIT_EVENT, {"type": "result", "subtype": "success", **event}]
+    )
+
+    assert event["result"] in output
+    assert _backend_failure_reason(output, raw) == reason

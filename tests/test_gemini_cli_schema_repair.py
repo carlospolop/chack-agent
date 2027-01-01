@@ -12,6 +12,7 @@ import textwrap
 
 import pytest
 
+from chack_agent.agent import _backend_failure_reason
 from chack_agent.backends import gemini_cli_backend
 from chack_agent.backends.final_answer import FINAL_ANSWER_TURNS
 from chack_agent.config import (
@@ -703,3 +704,16 @@ def test_early_exit_records_prompt_delivery_failure_without_retry(fake_gemini, m
     assert state["notice_codes"] == []
     assert "private-content" not in record.message
     assert result[0].startswith("ERROR: Gemini exec failed (exit=42)")
+
+@pytest.mark.parametrize("message, reason", [
+    ("This content was flagged for possible cybersecurity risk.", "backend_policy_refusal"),
+    ("Invalid tool result: this content was flagged for possible cybersecurity risk.", "backend_failure"),
+])
+def test_only_geminis_own_error_event_makes_a_failure_a_refusal(fake_gemini, message, reason):
+    failed = {"type": "result", "status": "error", "error": {"message": message}}
+    fake_gemini.script([{"events": [{"type": "init", "session_id": "gem-1"}, failed]}] * 3)
+
+    result = _executor(schema=None).invoke({"input": "hi"})
+
+    assert message in result["output"]
+    assert _backend_failure_reason(result["output"], result["raw_result"]) == reason
