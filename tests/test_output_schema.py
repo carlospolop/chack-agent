@@ -954,6 +954,16 @@ def test_unbalanced_report_uses_fields_declared_by_a_root_reference_or_compositi
     assert "required property" not in error
 
 
+def test_an_inner_item_field_named_like_a_report_field_does_not_hide_the_syntax_error():
+    item = '{"id":"a1","error":"item-specific failure"}'
+    answer = '{"results":[' + item + ',"setup":{"kind":"local"},"error":""}'
+
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert error.startswith("Invalid JSON output")
+    assert "required property" not in error
+
+
 def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing():
     _output, error = validate_schema_output(_ITEM, _REPORT_SCHEMA, strict=False)
 

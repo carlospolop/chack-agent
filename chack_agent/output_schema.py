@@ -414,7 +414,9 @@ def _escape_stray_backslashes(text: str) -> str:
     )
 
 
-def _scan_json_values(output: str) -> tuple[list[Any], json.JSONDecodeError | None]:
+def _scan_json_values(
+    output: str, *, spans: list[tuple[Any, int, int]] | None = None
+) -> tuple[list[Any], json.JSONDecodeError | None]:
     """The complete JSON values in ``output`` in order, and why the object enclosing the last did not parse.
 
     The error is set only when the last value sits inside an object that
@@ -435,6 +437,8 @@ def _scan_json_values(output: str) -> tuple[list[Any], json.JSONDecodeError | No
             parsed, end = _LENIENT_DECODER.raw_decode(text[start:])
             values.append(parsed)
             found_start, found_end = start, start + end
+            if spans is not None:
+                spans.append((parsed, found_start, found_end))
             idx = start + max(end, 1)
         except json.JSONDecodeError as exc:
             if broken is None and _OBJECT_START.match(text, start):
@@ -751,6 +755,22 @@ def _top_level_schema_fields(schema: dict[str, Any]) -> set[str]:
     return visit(schema)
 
 
+def _has_later_answer(text: str, error: json.JSONDecodeError, fields: set[str]) -> bool:
+    """Whether a complete answer follows the broken draft rather than sitting inside it."""
+    spans: list[tuple[Any, int, int]] = []
+    _scan_json_values(text, spans=spans)
+    for value, _start, end in spans:
+        tail = text[end:].strip().removeprefix("```").strip()
+        if (
+            end > error.pos
+            and isinstance(value, dict)
+            and fields & set(value)
+            and not any(closer in tail for closer in "}]")
+        ):
+            return True
+    return False
+
+
 def validate_schema_output(
     output: str,
     schema: Any,
@@ -799,10 +819,13 @@ def validate_schema_output(
         # errors would send the model after fields it did write.
         return output, short_schema_error(broken)
     fields = _top_level_schema_fields(loaded)
-    if broken_answer is not None and fields and not any(
-        isinstance(value, dict) and fields & set(value) for value in embedded
+    if (
+        broken_answer is not None
+        and fields
+        and not _has_later_answer(broken_answer[0], broken_answer[1], fields)
     ):
-        # Same for a broken answer whose brackets do not even balance.
+        # Same for a broken answer whose brackets do not even balance. A later
+        # complete object is a replacement draft and must be judged on its own.
         return output, short_schema_error(broken_answer[1])
     if embedded:
         # A schema mismatch says more than a parse error of the surrounding
