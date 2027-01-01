@@ -273,6 +273,33 @@ def test_separate_text_items_that_can_be_one_text_are_not_corrected():
     assert error
 
 
+def test_text_and_object_items_that_can_be_one_text_are_not_corrected():
+    item = {
+        "type": ["string", "object"],
+        "properties": {"x": {"type": "string"}},
+        "required": ["x"],
+        "additionalProperties": False,
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "error": {"type": "string"},
+            "gaps": {"type": "array", "items": item},
+        },
+        "required": ["error", "gaps"],
+        "additionalProperties": False,
+    }
+    # The selected reading is ["prefix", {"x": "suffix"}]. Escaping the
+    # apparent separator and balancing the reversed closers instead yields
+    # the schema-valid single item 'prefix",{"x":"suffix'.
+    answer = '{"error":"","gaps":["prefix",{"x":"suffix"}]'
+
+    output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert output == answer
+    assert error
+
+
 @pytest.mark.parametrize("secret", ["!@#$%^&*()_+-=", "\U0001f511\U0001f512\U0001f4a3", "\u043a\u043b\u044e\u0447"])
 def test_no_log_of_a_broken_answer_shows_its_content(caplog, secret):
     unrepaired = '{"result": {"assessment": "the "' + secret + '" value"}}'

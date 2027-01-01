@@ -545,10 +545,10 @@ _MENDED_DECODER = json.JSONDecoder(strict=False, object_pairs_hook=_unique_membe
 def _declares_every_member(data: Any, schema: Any) -> bool:
     """Whether repaired structure has only required members and no ambiguous text-item boundary."""
     if isinstance(data, list):
-        # Adjacent text items can also be one text containing the apparent
-        # separator (foo\",\"bar). If another syntax error made the answer
-        # reach this correction path, there is no way to distinguish the two.
-        if sum(isinstance(item, str) for item in data) > 1:
+        # A list containing text alongside another item can be one text whose
+        # apparent separator and the other item's syntax were left unescaped.
+        # Combined quote/bracket repairs cannot distinguish those readings.
+        if len(data) > 1 and any(isinstance(item, str) for item in data):
             return False
         items = schema.get("items") if isinstance(schema, dict) else None
         return all(_declares_every_member(item, items) for item in data)
