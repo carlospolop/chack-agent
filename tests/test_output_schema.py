@@ -124,6 +124,18 @@ _COMMANDS_SCHEMA = {
     "required": ["results", "error"],
 }
 
+# Syntax correction needs every populated object member to be explicitly
+# required; otherwise quoted JSON inside a text has another schema-valid reading.
+_CORRECTABLE_COMMANDS_SCHEMA = json.loads(json.dumps(_COMMANDS_SCHEMA))
+_CORRECTABLE_COMMAND_ITEM = _CORRECTABLE_COMMANDS_SCHEMA["properties"]["results"]["items"]
+_CORRECTABLE_COMMAND_ITEM["properties"]["proof"] = {
+    "type": "object",
+    "properties": {"status": {"type": "integer"}},
+    "required": ["status"],
+    "additionalProperties": False,
+}
+_CORRECTABLE_COMMAND_ITEM["required"] = ["command", "proof"]
+
 
 def test_stray_backslashes_and_raw_newlines_are_read_as_the_model_meant_them():
     answer = (
@@ -179,7 +191,7 @@ def test_a_broken_answer_reports_its_syntax_error_not_its_fragments_shape():
 def test_unescaped_quotes_inside_a_text_are_read_as_text(written, meant):
     answer = '{"results": [{"command": "' + written + '", "proof": {"status": 200}}], "error": ""}'
 
-    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+    output, error = validate_schema_output(answer, _CORRECTABLE_COMMANDS_SCHEMA, strict=False)
 
     assert error == ""
     assert json.loads(output) == {
@@ -198,10 +210,21 @@ def test_unescaped_quotes_inside_a_text_are_read_as_text(written, meant):
     ids=["missing", "extra", "missing-last", "fenced"],
 )
 def test_misplaced_closing_brackets_are_balanced(answer):
-    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+    output, error = validate_schema_output(answer, _CORRECTABLE_COMMANDS_SCHEMA, strict=False)
 
     assert error == ""
     assert json.loads(output) == {"results": [{"command": "id", "proof": {"status": 200}}], "error": ""}
+
+
+def test_text_that_can_be_read_as_optional_members_is_not_corrected():
+    # This can also mean one command whose text ends with the quoted JSON
+    # fragment: run \", \"proof\":{\"status\":\"ok
+    answer = '{"results":[{"command":"run ", "proof":{"status":"ok"}], "error":""}'
+
+    output, error = validate_schema_output(answer, _COMMANDS_SCHEMA, strict=False)
+
+    assert output == answer
+    assert error
 
 
 def test_a_misplaced_bracket_with_two_schema_valid_readings_is_not_corrected():

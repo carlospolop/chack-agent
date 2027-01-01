@@ -531,15 +531,23 @@ _MENDED_DECODER = json.JSONDecoder(strict=False, object_pairs_hook=_unique_membe
 
 
 def _declares_every_member(data: Any, schema: Any) -> bool:
-    """Whether the schema names each object member, so no text was split into new ones."""
-    if not isinstance(schema, dict):
-        return True
+    """Whether every object member is explicitly required, so text cannot be split into optional members."""
     if isinstance(data, list):
-        return all(_declares_every_member(item, schema.get("items")) for item in data)
-    if not isinstance(data, dict) or not isinstance(schema.get("properties"), dict):
+        items = schema.get("items") if isinstance(schema, dict) else None
+        return all(_declares_every_member(item, items) for item in data)
+    if not isinstance(data, dict) or not data:
         return True
-    properties = schema["properties"]
-    return all(key in properties and _declares_every_member(value, properties[key]) for key, value in data.items())
+    if not isinstance(schema, dict):
+        return False
+    properties, required = schema.get("properties"), schema.get("required")
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        return False
+    return all(
+        key in properties
+        and key in required
+        and _declares_every_member(value, properties[key])
+        for key, value in data.items()
+    )
 
 
 def _broken_answer(output: str) -> tuple[str, json.JSONDecodeError] | None:
