@@ -1021,6 +1021,13 @@ def test_an_unquoted_tool_call_with_an_answer_field_nested_in_its_arguments_is_s
     assert _first_turn_prompt(answer) == MODULE.unfinished_task_prompt(error, _FINDING_SCHEMA)
 
 
+def test_an_unquoted_answer_field_after_nested_arguments_gets_the_reshape_repair():
+    answer = '{command:"run",args:{"text":"done"},result:1}'
+    _output, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
+
+    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
+
+
 def test_break_marker_is_distinct_from_schema_and_error_text():
     answer = '{"results":[{},"setup":{},"error":""}'
     schema = {**_REPORT_SCHEMA, "description": "<<<HERE>>>"}

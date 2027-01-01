@@ -458,8 +458,9 @@ _CLOSE_FOLLOWS = r'(?:[}\]]\s*)+(?:,\s*["{\[]|```|$)|$'
 _MEMBER_FOLLOWS = re.compile(r'\s*(?:,\s*"(?:[^"\\]|\\.)*"\s*:|' + _CLOSE_FOLLOWS + ")")
 # A malformed tool call may use bare keys. When collecting its root keys, still
 # recognize a preceding string as closed so nested keys do not look top-level.
+_MALFORMED_CLOSE_FOLLOWS = r'(?:[}\]]\s*)+(?:,\s*(?:["{\[]|[^{}\[\],:"\s]+\s*:)|```|$)|$'
 _MALFORMED_MEMBER_FOLLOWS = re.compile(
-    r'\s*(?:,\s*(?:"(?:[^"\\]|\\.)*"|[^{}\[\],:"\s]+)\s*:|' + _CLOSE_FOLLOWS + ")"
+    r'\s*(?:,\s*(?:"(?:[^"\\]|\\.)*"|[^{}\[\],:"\s]+)\s*:|' + _MALFORMED_CLOSE_FOLLOWS + ")"
 )
 _ITEM_FOLLOWS = re.compile(r'\s*(?:,\s*(?:["{\[\-\d]|true|false|null)|' + _CLOSE_FOLLOWS + ")")
 
