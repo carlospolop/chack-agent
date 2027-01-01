@@ -728,6 +728,19 @@ def _load_schema(schema: Any) -> dict[str, Any] | None:
     return schema if isinstance(schema, dict) and schema else None
 
 
+def _rewritten_below(output: str) -> list[Any]:
+    """The object that starts on its own line and ends the reply, if there is one."""
+    text = _escape_stray_backslashes(str(output or "")).strip().removesuffix("```").rstrip()
+    for line in re.finditer(r"^\{", text, re.MULTILINE):
+        try:
+            value, end = _LENIENT_DECODER.raw_decode(text, line.start())
+        except json.JSONDecodeError:
+            continue
+        if end == len(text):
+            return [value]
+    return []
+
+
 def validate_schema_output(
     output: str,
     schema: Any,
@@ -746,9 +759,13 @@ def validate_schema_output(
         return output, ""
     validator = JsonSchemaOutput(loaded, name=name or "output_schema", strict=strict)
     values, broken = _scan_json_values(output or "")
-    # Inside a broken answer only the last value is tried: the others are
-    # fragments of it.
-    embedded = values[-1:] if broken is not None else list(reversed(values))
+    broken_answer = _broken_answer(output)
+    # The values after a broken object are fragments of it, except an answer
+    # written again in full below it.
+    if broken is not None or broken_answer is not None:
+        embedded = _rewritten_below(output)
+    else:
+        embedded = list(reversed(values))
     candidates = [output or ""] + [json.dumps(value, ensure_ascii=False) for value in embedded]
     errors: list[BaseException] = []
     for candidate in candidates:
@@ -756,7 +773,6 @@ def validate_schema_output(
             return json.dumps(validator.validate_json(candidate), ensure_ascii=False), ""
         except Exception as exc:
             errors.append(exc)
-    broken_answer = _broken_answer(output)
     if broken_answer is not None:
         try:
             mended = _mended_answer(broken_answer[0], loaded)

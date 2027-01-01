@@ -1023,3 +1023,20 @@ def test_break_marker_is_distinct_from_schema_and_error_text():
     assert schema_prompt.count("<<<HERE_1>>>") == 2
     assert rejection_prompt.count("<<<HERE>>>") == 1
     assert rejection_prompt.count("<<<HERE_1>>>") == 2
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_a_complete_answer_nested_in_a_broken_report_does_not_replace_it(strict):
+    nested = '{"results":[],"setup":{"nested":true},"error":""}'
+    answer = '{"results":[' + nested + ',{"id":"a2"},"setup":{"kind":"local"},"error":""}'
+    turns = []
+
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+    repair_schema_output(
+        answer, schema=_REPORT_SCHEMA, strict=strict, resumable=True,
+        run_turn=lambda prompt: (turns.append(prompt) or answer, [], None),
+    )
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")
+    assert turns
