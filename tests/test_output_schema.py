@@ -283,7 +283,7 @@ def test_a_broken_answer_with_an_escaped_top_level_field_gets_the_reshape_repair
     answer = r'{"\u0072esult":{"assessment":"the "admin" panel"}}'
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert _first_turn_prompt(answer) == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_quotes_in_the_only_text_of_a_list_are_read_as_text():
@@ -822,7 +822,7 @@ def test_an_answer_with_some_of_its_fields_gets_the_reshape_repair():
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_an_empty_reply_is_sent_back_to_finish_the_task():
@@ -846,7 +846,7 @@ def test_an_answer_whose_json_breaks_gets_the_reshape_repair():
     prompt = _first_turn_prompt(answer)
     _normalized, error = validate_schema_output(answer, _FINDING_SCHEMA, strict=False)
 
-    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA)
+    assert prompt == MODULE.schema_repair_prompt(error, _FINDING_SCHEMA, answer=answer)
 
 
 def test_unrepaired_answer_logs_where_its_json_breaks(caplog):
@@ -886,3 +886,206 @@ def test_invalid_variant_feedback_and_repair_logs_never_echo_secret_values(caplo
         repair_schema_output(answer, schema=schema, strict=False, resumable=True,
                              run_turn=lambda _prompt: (answer, [], None))
     assert secret not in caplog.text
+
+
+_REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "results": {"type": "array", "items": {"type": "object"}},
+        "setup": {"type": "object"},
+        "error": {"type": "string"},
+    },
+    "required": ["results", "setup", "error"],
+}
+_ITEM = '{"id":"a1","verdict":"real","reason":"%s"}' % ("long reason " * 30)
+
+
+@pytest.mark.parametrize("answer, broken_at", [
+    ('{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}', ':{"kind"'),
+    ('{"results":[' + _ITEM + '}},"setup":{"kind":"local"},"error":""}', '}},"setup"'),
+    ('{"results":[' + _ITEM + '];"setup":{"kind":"local"},"error":""}', ';"setup"'),
+    ('{"results":[' + _ITEM + ']},"setup":{"kind":"local"},"error":""}', ',"setup"'),
+    ('{"results":[' + _ITEM + ']}]} "setup":{"kind":"local"},"error":""}', ']} "setup"'),
+])
+def test_an_answer_with_unbalanced_brackets_reports_its_syntax_not_the_fields_it_did_write(answer, broken_at):
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert output == answer
+    assert "required property" not in error
+    assert error.startswith("Invalid JSON output")
+
+    prompts = []
+
+    def run_turn(prompt):
+        prompts.append(prompt)
+        return json.dumps({"results": [json.loads(_ITEM)], "setup": {"kind": "local"}, "error": ""}), [], None
+
+    repair_schema_output(answer, schema=_REPORT_SCHEMA, strict=False, resumable=True, run_turn=run_turn)
+    for prompt in (prompts[0], MODULE.answer_repair_prompt(error, structured=True, answer=answer)):
+        before, after = prompt.split("brackets there:\n")[1].split("<<<HERE>>>")
+        assert answer.index(broken_at) == answer.index(after[:20])
+        assert before.endswith(answer[:answer.index(broken_at)][-100:])
+        assert len(before) + len(after.split("\n")[0]) < 400
+
+
+@pytest.mark.parametrize("schema", [
+    {"$defs": {"Report": _REPORT_SCHEMA}, "$ref": "#/$defs/Report"},
+    {"$defs": {"Report Result": _REPORT_SCHEMA}, "$ref": "#/$defs/Report%20Result"},
+    {"$defs": {"a": {"b": _REPORT_SCHEMA}}, "$ref": "#/$defs/a%2Fb"},
+    {"allOf": [_REPORT_SCHEMA]},
+])
+def test_an_unbalanced_report_reports_its_syntax_however_its_schema_declares_the_fields(schema):
+    answer = '{"results":[' + _ITEM + ',"setup":{"kind":"local"},"error":""}'
+
+    _output, error = validate_schema_output(answer, schema, strict=False)
+
+    assert error.startswith("Invalid JSON output")
+    assert "required property" not in error
+
+
+@pytest.mark.parametrize("answer", [
+    '{"results":[{"id":"a1","error":"item-specific failure"},"setup":{"kind":"local"},"error":""}',
+    '{"results":[{"id":"a","reason":"bad "quote""},{"error":"item failure"}',
+])
+def test_an_item_field_named_like_a_report_field_does_not_hide_the_syntax_error(answer):
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    assert error.startswith("Invalid JSON output")
+    assert "required property" not in error
+
+
+def test_one_item_in_place_of_the_report_is_still_told_which_fields_are_missing():
+    _output, error = validate_schema_output(_ITEM, _REPORT_SCHEMA, strict=False)
+
+    assert "'results' is a required property" in error
+    assert "3 other top-level keys" in error
+
+
+@pytest.mark.parametrize(("existing", "repair_marker"), [
+    (["<<<HERE>>>"], "<<<HERE_1>>>"),
+    (["<<<HERE>>>", "<<<HERE_1>>>"], "<<<HERE_2>>>"),
+])
+def test_break_marker_is_distinct_from_the_answer_text(existing, repair_marker):
+    answer = '{"results":[{"reason":"' + " ".join(existing) + '"},"setup":{},"error":""}'
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=False)
+
+    prompt = MODULE.schema_repair_prompt(error, _REPORT_SCHEMA, answer=answer)
+
+    assert all(prompt.count(marker) == 1 for marker in existing)
+    assert prompt.count(repair_marker) == 2
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_an_answer_written_again_below_a_broken_draft_is_asked_for_once_more(strict):
+    final = {"results": [], "setup": {}, "error": "rewritten"}
+    answer = '{"results":[' + _ITEM + ',"set\n' + json.dumps(final)
+    prompts = []
+
+    def run_turn(prompt):
+        prompts.append(prompt)
+        return json.dumps(final), [], None
+
+    _output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+    repaired, _steps, _raw = repair_schema_output(
+        answer, schema=_REPORT_SCHEMA, strict=strict, resumable=True, run_turn=run_turn)
+
+    assert error.startswith("Invalid JSON output")
+    assert len(prompts) == 1 and "<<<HERE>>>results" in prompts[0]
+    assert json.loads(repaired) == final
+
+
+def test_a_complete_answer_followed_by_a_stray_field_or_a_note_is_still_accepted():
+    answer = {"results": [], "setup": {}, "error": ""}
+    for after in (',"note":{"results":[],"setup":{"other":1},"error":"x"}}', "\nDone.", '\n{"note":"done"}'):
+        output, error = validate_schema_output(json.dumps(answer) + after, _REPORT_SCHEMA, strict=False)
+        assert (json.loads(output), error) == (answer, "")
+
+
+def test_break_marker_is_distinct_from_schema_and_error_text():
+    answer = '{"results":[{},"setup":{},"error":""}'
+    schema = {**_REPORT_SCHEMA, "description": "<<<HERE>>>"}
+    _output, error = validate_schema_output(answer, schema, strict=False)
+
+    schema_prompt = MODULE.schema_repair_prompt(error, schema, answer=answer)
+    rejection_prompt = MODULE.answer_repair_prompt(
+        "Invalid JSON output: stopped near <<<HERE>>>", structured=True, answer=answer
+    )
+
+    assert schema_prompt.count("<<<HERE>>>") == 1
+    assert schema_prompt.count("<<<HERE_1>>>") == 2
+    assert rejection_prompt.count("<<<HERE>>>") == 1
+    assert rejection_prompt.count("<<<HERE_1>>>") == 2
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_a_complete_answer_nested_in_a_broken_report_does_not_replace_it(strict):
+    nested = '{"results":[],"setup":{"nested":true},"error":""}'
+    answer = '{"results":[' + nested + ',{"id":"a2"},"setup":{"kind":"local"},"error":""}'
+    turns = []
+
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+    repair_schema_output(
+        answer, schema=_REPORT_SCHEMA, strict=strict, resumable=True,
+        run_turn=lambda prompt: (turns.append(prompt) or answer, [], None),
+    )
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")
+    assert turns
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("prefix", [
+    '{"results":[\n',
+    '{"results":[\n{"id":"a2"}\n',
+    '{"wrapper":\n',
+    '{"results":[{"reason":"bad "quote"},\n',
+    '{"results":[{"reason":"cut off\n',
+])
+def test_a_schema_shaped_object_on_a_nested_value_line_does_not_replace_the_broken_answer(prefix, strict):
+    nested = '{"results":[],"setup":{"nested":true},"error":""}'
+    answer = prefix + nested
+
+    output, error = validate_schema_output(answer, _REPORT_SCHEMA, strict=strict)
+
+    assert output == answer
+    assert error.startswith("Invalid JSON output")
+
+
+def _first_turn_prompt_for(answer, schema):
+    prompts = []
+    repair_schema_output(answer, schema=schema, strict=False, resumable=True,
+                         run_turn=lambda prompt: (prompts.append(prompt) or answer, [], None))
+    return prompts[0]
+
+
+def test_no_single_character_break_of_a_report_is_misreported_or_read_as_another_report():
+    report = {
+        "results": [{"id": "a", "reason": "x, y"}, {"id": "b", "reason": "z: {w}"}],
+        "setup": {"kind": "k"}, "error": "",
+    }
+    # Its own schema: strict validation closes the objects of the one it is given.
+    schema = {
+        "type": "object",
+        "properties": {"results": {"type": "array"}, "setup": {"type": "object"}, "error": {"type": "string"}},
+        "required": ["results", "setup", "error"],
+    }
+    text = json.dumps(report)
+    marks = '{}[]",:'
+    # A break before the first value leaves no readable field name to start an answer with.
+    first_value = text.index("[")
+    broken = {text[:at] + text[at + 1:] for at in range(first_value, len(text)) if text[at] in marks}
+    broken |= {text[:at] + mark + text[at:] for at in range(first_value, len(text) + 1) for mark in marks}
+
+    for answer in sorted(broken):
+        try:
+            json.loads(answer)
+            continue
+        except json.JSONDecodeError:
+            pass
+        output, error = validate_schema_output(answer, schema, strict=False)
+        if error:
+            assert error.startswith("Invalid JSON output"), answer
+            assert "<<<HERE>>>" in _first_turn_prompt_for(answer, schema), answer
+        else:
+            assert json.loads(output) == report, answer

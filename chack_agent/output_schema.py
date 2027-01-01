@@ -378,6 +378,7 @@ class JsonSchemaOutput(AgentOutputSchemaBase):
 # state the schema in the prompt.
 
 SCHEMA_ERROR_MAX_CHARS = 1000
+JSON_BREAK_CONTEXT_CHARS = 120
 # Models that fix one named error often break another; naming all of them
 # (bounded) lets one repair turn fix the answer.
 _SCHEMA_ERRORS_LISTED = 6
@@ -586,17 +587,28 @@ def _declares_every_member(data: Any, schema: Any) -> bool:
     )
 
 
+# Fields left behind an object that was closed too early. Text after a complete
+# answer has no comma or bracket before it.
+_MEMBER_AFTER_CLOSE = re.compile(r'\s*(?:,|[}\]][}\]\s]*,?)\s*"(?:[^"\\]|\\.)*"\s*:')
+_CLOSED_EARLY = "The object ends before its last fields"
+
+
 def _broken_answer(output: str) -> tuple[str, json.JSONDecodeError] | None:
-    """The reply from its opening brace and why it does not parse, when the reply itself is a broken object."""
+    """The reply from its opening brace and why it does not parse, when the reply itself is a broken object.
+
+    An object closed too early parses, but leaves its last fields behind it.
+    """
     text = str(output or "").strip()
     text = text.removeprefix("```json").removeprefix("```").lstrip()
     if not _OBJECT_START.match(text):
         return None
     text = _escape_stray_backslashes(text)
     try:
-        _LENIENT_DECODER.raw_decode(text)
+        _value, end = _LENIENT_DECODER.raw_decode(text)
     except json.JSONDecodeError as exc:
         return text, exc
+    if _MEMBER_AFTER_CLOSE.match(text, end):
+        return text, json.JSONDecodeError(_CLOSED_EARLY, text, end)
     return None
 
 
@@ -729,16 +741,23 @@ def validate_schema_output(
 
     The answer itself is tried first, then the JSON values embedded in it from
     the last to the first: a model may follow its answer with a second, smaller
-    JSON document (a summary, a note, a tool call).
+    JSON document (a summary, a note, a tool call). A broken object is never
+    replaced by a value inside or after it.
     """
     loaded = _load_schema(schema)
     if loaded is None:
         return output, ""
     validator = JsonSchemaOutput(loaded, name=name or "output_schema", strict=strict)
     values, broken = _scan_json_values(output or "")
-    # Inside a broken answer only the last value is tried: the others are
-    # fragments of it.
-    embedded = values[-1:] if broken is not None else list(reversed(values))
+    broken_answer = _broken_answer(output)
+    # Values inside or after a broken object may be fragments of it, and nothing
+    # tells a fragment from an answer written again below it: neither is taken.
+    # An object that is complete before its stray last fields is still the answer.
+    closed_early = broken_answer is not None and broken_answer[1].msg == _CLOSED_EARLY
+    if closed_early:
+        embedded = values[:1]
+    else:
+        embedded = [] if broken is not None or broken_answer is not None else list(reversed(values))
     candidates = [output or ""] + [json.dumps(value, ensure_ascii=False) for value in embedded]
     errors: list[BaseException] = []
     for candidate in candidates:
@@ -746,8 +765,7 @@ def validate_schema_output(
             return json.dumps(validator.validate_json(candidate), ensure_ascii=False), ""
         except Exception as exc:
             errors.append(exc)
-    broken_answer = _broken_answer(output)
-    if broken_answer is not None:
+    if broken_answer is not None and not closed_early:
         try:
             mended = _mended_answer(broken_answer[0], loaded)
         except Exception:  # noqa: BLE001 - syntax correction must not replace the existing repair path
@@ -765,6 +783,11 @@ def validate_schema_output(
         # The only parsable value is a fragment of the answer; its schema
         # errors would send the model after fields it did write.
         return output, short_schema_error(broken)
+    if broken_answer is not None:
+        # Same for a reply that is itself a broken object whose brackets do not
+        # balance, whatever fields the values inside or after it have: the reply
+        # has to be written again in full either way.
+        return output, short_schema_error(broken_answer[1])
     if embedded:
         # A schema mismatch says more than a parse error of the surrounding
         # prose, and the largest value is the answer the model meant.
@@ -787,7 +810,24 @@ def _with_answer_keys(error: str, answer: Any) -> str:
     return f"{error}; the answer had {len(answer)} other top-level {noun}"
 
 
-def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema") -> str:
+def _json_break(error: str, answer: str, *other_text: str) -> str:
+    """Where a broken JSON answer stops parsing, as its own text: a model cannot count to a column."""
+    broken = _broken_answer(answer) if error.startswith("Invalid JSON output") else None
+    if broken is None:
+        return ""
+    text, pos = broken[0], broken[1].pos
+    before, after = text[max(0, pos - JSON_BREAK_CONTEXT_CHARS):pos], text[pos:pos + JSON_BREAK_CONTEXT_CHARS]
+    marker = "<<<HERE>>>"
+    suffix = 1
+    context = "".join((error, before, after, *other_text))
+    while marker in context:
+        marker = f"<<<HERE_{suffix}>>>"
+        suffix += 1
+    return (f"The JSON of that answer breaks at or just before {marker}; check its quotes, commas and brackets there:\n"
+            f"{before}{marker}{after}\n")
+
+
+def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_schema", answer: str = "") -> str:
     """The user turn asking for the answer again in the required shape."""
     loaded = _load_schema(schema)
     schema_text = (
@@ -799,6 +839,7 @@ def schema_repair_prompt(schema_error: str, schema: Any, *, name: str = "output_
     return (
         f"Your final answer does not match the required output schema `{schema_name}`: "
         f"{_clip(schema_error, SCHEMA_ERROR_MAX_CHARS)}\n"
+        f"{_json_break(schema_error, answer, schema_text, schema_name)}"
         "Reply again with only the complete final answer, keeping every item and field of your previous "
         "answer and changing only what the error names, as one JSON object that matches this schema, "
         "with no text before or after it:\n"
@@ -906,7 +947,7 @@ def repair_schema_output(
     else:
         _LOGGER.warning("%s answer did not match the output schema; asking for a repair: %s (answer: %s)",
                         label, error, answer_excerpt(output))
-        prompt = schema_repair_prompt(error, schema, name=name)
+        prompt = schema_repair_prompt(error, schema, name=name, answer=output)
     repaired, steps, raw = run_turn(prompt)
     raw_responses = list(getattr(raw, "raw_responses", None) or [])
     if is_backend_error_output(repaired):
@@ -997,7 +1038,7 @@ def final_answer_rejection(
         return str(exc).strip() or type(exc).__name__
 
 
-def answer_repair_prompt(rejection: str, *, structured: bool) -> str:
+def answer_repair_prompt(rejection: str, *, structured: bool, answer: str = "") -> str:
     """The user turn asking to fix a rejected final answer."""
     shape = (
         "as one JSON document matching the required output schema, with no text before or after it"
@@ -1006,5 +1047,6 @@ def answer_repair_prompt(rejection: str, *, structured: bool) -> str:
     )
     return (
         f"Your final answer was rejected: {_clip(rejection, SCHEMA_ERROR_MAX_CHARS)}\n"
+        f"{_json_break(rejection, answer) if structured else ''}"
         f"Fix that and reply again with only the complete corrected final answer {shape}."
     )
