@@ -16,9 +16,31 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      REGRESSIONS: >-
+        tests/test_code_cli_backends.py
+        tests/test_github_action.py
+        tests/test_model_aliases.py
+        tests/test_pricing_lookup.py
+        tests/test_pricing_refresh.py
+        tests/test_required_tool_calls.py
+        tests/test_model_egress.py
+        tests/test_gemini_gateway_relay.py
+        tests/test_gemini_cli_heap.py
+        tests/test_exec_env_per_agent.py
+        tests/test_chack_tools_mcp_server.py
+        tests/test_cli_cancellation.py
+        tests/test_cli_process_cleanup.py
+        tests/test_codex_runtime_cleanup.py
+        tests/test_windows_backend_process_cleanup.py
+        tests/test_claude_code_schema.py
+        tests/test_run_turn_budget_override.py
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The merge commit and its base: the test selection compares them.
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -30,7 +52,7 @@ jobs:
       - name: Install build tools
         run: |
           python -m pip install --upgrade pip
-          pip install build pytest
+          pip install build pytest pytest-xdist
 
       - name: Build distributions
         run: python -m build
@@ -44,25 +66,20 @@ jobs:
           print(f"Loaded {len(tools)} tools")
           PY
 
+      - id: tests
+        name: Select the tests this change can affect
+        uses: Axcalon/ai-gents.github.io/.github/actions/select-tests@7d3fc6676b941ce3c70483e7a96a12505f538943
+        with:
+          tests: ${{ env.REGRESSIONS }}
+          run-all: '^\.github/workflows/publish\.yml$'
+
       - name: Test runtime regressions
+        if: steps.tests.outputs.mode != 'none'
         env:
           CHACK_PRICING_AUTO_REFRESH: "0"
-        run: >-
-          python -m pytest -q
-          tests/test_code_cli_backends.py
-          tests/test_github_action.py
-          tests/test_model_aliases.py
-          tests/test_pricing_lookup.py
-          tests/test_pricing_refresh.py
-          tests/test_required_tool_calls.py
-          tests/test_model_egress.py
-          tests/test_gemini_gateway_relay.py
-          tests/test_gemini_cli_heap.py
-          tests/test_exec_env_per_agent.py
-          tests/test_chack_tools_mcp_server.py
-          tests/test_cli_cancellation.py
-          tests/test_cli_process_cleanup.py
-          tests/test_codex_runtime_cleanup.py
-          tests/test_windows_backend_process_cleanup.py
-          tests/test_claude_code_schema.py
-          tests/test_run_turn_budget_override.py
+          SELECTED: ${{ steps.tests.outputs.mode == 'some' && steps.tests.outputs.files || '' }}
+        run: |
+          read -ra tests <<< "$REGRESSIONS"
+          if [ -n "$SELECTED" ]; then mapfile -t tests < "$SELECTED"; fi
+          # Most of these tests wait on child processes. One worker runs all of a file's tests.
+          python -m pytest -q -n "$(nproc)" --dist loadfile --durations=15 "${tests[@]}"
