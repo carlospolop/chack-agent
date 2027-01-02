@@ -277,6 +277,8 @@ The composite Action accepts prompts, schemas, model settings, JSON overrides fo
   run: echo '${{ steps.chack.outputs.final-message }}'
 ```
 
+For `provider: claude`, authenticate with a Claude subscription through `claude_access_token` (or the `CLAUDE_CODE_OAUTH_TOKEN` environment variable), or with `anthropic_api_key`. The subscription token is used first. The Action does not install provider CLIs, so install `@anthropic-ai/claude-code` in an earlier step.
+
 [`action.yml`](action.yml) is the exact input and output contract.
 
 ## Development
