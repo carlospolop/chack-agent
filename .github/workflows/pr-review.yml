@@ -80,7 +80,8 @@ jobs:
           trusted-head: ${{ inputs.trusted_head || '' }}
           pr: ${{ inputs.pr }}
           github-token: ${{ github.token }}
-          codex-token: ${{ secrets.CODEX_ACCESS_TOKEN }}
+          codex-token: ${{ (vars.FINAL_QUALITY_PROVIDER == '' || vars.FINAL_QUALITY_PROVIDER == 'codex') && secrets.CODEX_ACCESS_TOKEN || '' }}
+          claude-token: ${{ vars.FINAL_QUALITY_PROVIDER == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
           app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
 
