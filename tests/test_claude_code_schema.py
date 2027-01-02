@@ -362,6 +362,19 @@ def test_claude_honors_explicit_chack_mcp_startup_timeout(monkeypatch) -> None:
     assert env["MCP_CONNECT_TIMEOUT_MS"] == "90000"
 
 
+def test_claude_subscription_token_wins_over_inherited_api_keys(monkeypatch) -> None:
+    executor = _build_executor("")
+    executor._claude_access_token = "claude-oauth-primary"
+    api_key_names = ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+    for name in api_key_names:
+        monkeypatch.setenv(name, "inherited-key")
+
+    env = executor._build_env()
+
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "claude-oauth-primary"
+    assert not set(api_key_names) & set(env)
+
+
 def test_claude_mcp_receives_cli_tokens_and_api_fallbacks(monkeypatch, tmp_path) -> None:
     executor = _build_executor("")
     executor._claude_home = str(tmp_path)
