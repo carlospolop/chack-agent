@@ -649,6 +649,22 @@ def test_claude_vulnerability_fallback_collects_only_new_files() -> None:
         assert action.tool_input["tool_id"] == "bash_save_new.json"
 
 
+def test_claude_vulnerability_fallback_passes_on_every_field_of_the_report(tmp_path) -> None:
+    executor = _build_executor("")
+    executor._allowed_tools_json = json.dumps(["save_discovered_vulnerability"])
+    script = executor._write_save_vuln_script(str(tmp_path))
+    report = {
+        "name": "Fallback finding", "description": "A request value reaches the query.", "worst_impact": "", "cvss_vector": "",
+        "remediation": "", "cwe_ids": ["CWE-89"], "code_path": "app.py", "affected_code": "run(sql)", "answer": "fixed",
+        "steps": [{"file_path": "app.py", "code": "run(sql)", "description": "Runs it.", "sequence": 1}],
+    }
+    subprocess.run(["bash", script, json.dumps(report)], cwd=tmp_path, check=True, capture_output=True)
+
+    [(action, _)] = executor._collect_bash_saved_vulns(str(tmp_path / ".vulns"))
+
+    assert action.tool_input["tool_input"] == report
+
+
 def test_claude_save_policy_forbids_internal_store_writes() -> None:
     executor = _build_executor("")
     executor._allowed_tools_json = json.dumps(["save_discovered_vulnerability"])

@@ -16,6 +16,7 @@ import textwrap
 import tomllib
 
 import pytest
+from agents import FunctionTool
 
 from chack_agent.backends import build_executor
 from chack_agent.backends import codex_backend
@@ -47,7 +48,7 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_backend, "_CODEX_CATALOGS", {})
 
 
-def _executor(provider: str, model: str, **credentials):
+def _executor(provider: str, model: str, tools_append=None, **credentials):
     config = ChackConfig(
         model=ModelConfig(primary=model, provider=provider),
         agent=AgentConfig(main_action="test", sub_action="test"),
@@ -59,8 +60,13 @@ def _executor(provider: str, model: str, **credentials):
         env={},
     )
     return build_executor(
-        config, system_prompt="system", max_turns=2, memory_max_messages=10, memory_reset_to_messages=5
+        config, system_prompt="system", max_turns=2, memory_max_messages=10, memory_reset_to_messages=5,
+        tools_append=tools_append,
     )
+
+
+async def _unused_tool(context, arguments):
+    return ""
 
 
 def _canary_repo(root) -> str:
@@ -290,6 +296,47 @@ def test_claude_prompt_explains_the_save_script(tmp_path, monkeypatch):
     executor._compose_prompt("audit")
 
     assert "bash save_vuln.sh" in executor._cacheable_system_prompt
+
+
+def test_claude_prompt_asks_for_the_fields_of_the_given_save_tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_PATH", str(tmp_path / "claude"))
+    tool = FunctionTool(
+        name="save_discovered_vulnerability", description="Save a finding", on_invoke_tool=_unused_tool,
+        strict_json_schema=False,
+        params_json_schema={"type": "object", "description": "prose omitted from the prompt", "required": ["name", "outcome"], "properties": {
+            "name": {"type": "string"},
+            "description": {"type": "string", "description": "field prose omitted too"},
+            "outcome": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
+            "classes": {"type": "array", "items": {"type": "string"}},
+            "proof": {"anyOf": [{"type": "string"}, {
+                "type": "array", "items": {"$ref": "#/$defs/ProofAlias"}}]},
+            "location": {"anyOf": [
+                {"type": "object", "required": ["file"], "properties": {"file": {"type": "string"}}},
+                {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
+            ]},
+        }, "$defs": {
+            "ProofAlias": {"$ref": "#/$defs/Proof"},
+            "Proof": {"type": "object", "required": ["line"], "properties": {
+                "line": {"type": "integer"}, "source": {"type": "string", "enum": ["code", "config"]},
+            }},
+        }},
+    )
+    executor = _executor("claude", "claude-opus-4-8", tools_append=[tool], anthropic_api_key="sk-ant-test")
+
+    executor._compose_prompt("audit")
+
+    prompt = executor._cacheable_system_prompt
+    assert "fields and values matching this JSON Schema:" in prompt
+    assert '"required":["name","outcome"]' in prompt
+    assert '"description":{"type":"string"}' in prompt
+    assert '"outcome":{"anyOf":[{"type":"string","enum":["open","closed"]},{"type":"null"}]}' in prompt
+    assert '"proof":{"anyOf":[{"type":"string"},{"type":"array","items":{"$ref":"#/$defs/ProofAlias"}}]}' in prompt
+    assert '"location":{"anyOf":[{"type":"object","required":["file"]' in prompt
+    assert '{"type":"object","required":["url"]' in prompt
+    assert '"ProofAlias":{"$ref":"#/$defs/Proof"}' in prompt
+    assert "prose omitted from the prompt" not in prompt
+    assert "field prose omitted too" not in prompt
+    assert "also include non-empty name and description; if steps is present, it is an array" in prompt
 
 
 def test_claude_writes_no_save_script_without_the_save_tool(tmp_path, monkeypatch):

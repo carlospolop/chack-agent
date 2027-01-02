@@ -419,6 +419,92 @@ def _claude_supported_effort_levels(cli_path: str) -> frozenset[str]:
     return levels or fallback
 
 
+_DEFAULT_SAVE_TOOL_FIELDS = (
+    "name, description, worst_impact, cvss_vector, remediation, steps (array of objects with file_path, code, description)"
+)
+
+
+def _schema_contract(schema: dict[str, Any]) -> str:
+    """Return a compact validation contract without schema prose annotations."""
+    annotation_keys = {"description", "title", "examples", "$comment"}
+    schema_maps = {
+        "$defs",
+        "definitions",
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+    }
+    schema_lists = {"allOf", "anyOf", "oneOf", "prefixItems"}
+    schema_values = {
+        "additionalItems",
+        "additionalProperties",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "items",
+        "not",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    }
+
+    def strip_annotations(value: Any) -> Any:
+        if isinstance(value, list):
+            return [strip_annotations(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        stripped: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in annotation_keys:
+                continue
+            if key in schema_maps and isinstance(item, dict):
+                stripped[key] = {
+                    name: strip_annotations(child)
+                    for name, child in item.items()
+                }
+            elif key in schema_lists and isinstance(item, list):
+                stripped[key] = [strip_annotations(child) for child in item]
+            elif key in schema_values:
+                stripped[key] = strip_annotations(item)
+            elif key == "dependencies" and isinstance(item, dict):
+                stripped[key] = {
+                    name: strip_annotations(child)
+                    if isinstance(child, dict)
+                    else child
+                    for name, child in item.items()
+                }
+            else:
+                # Values of enum/const/default and extension keywords are data,
+                # not schema nodes; preserve them byte-for-byte semantically.
+                stripped[key] = item
+        return stripped
+
+    try:
+        return json.dumps(
+            strip_annotations(schema),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError):
+        return ""
+
+
+def _save_tool_fields(tools: list[Any]) -> str:
+    """Describe report inputs from the save tool's JSON Schema contract."""
+    for tool in tools:
+        schema = getattr(tool, "params_json_schema", None)
+        if (
+            getattr(tool, "name", "") == "save_discovered_vulnerability"
+            and isinstance(schema, dict)
+        ):
+            contract = _schema_contract(schema)
+            if contract:
+                return f"fields and values matching this JSON Schema: {contract}"
+    return _DEFAULT_SAVE_TOOL_FIELDS
+
+
 @dataclass
 class ToolAction:
     tool: str
@@ -479,6 +565,7 @@ class ClaudeCodeExecutor:
     _max_tools_used: int
     _require_task_steps_manager_init_first: bool
     _output_schema_json: str
+    _save_tool_fields: str = _DEFAULT_SAVE_TOOL_FIELDS
     _native_task_planning_backend: str = ""
     _require_native_plan_first: bool = False
     _output_schema_name: str = "output_schema"
@@ -561,8 +648,7 @@ class ClaudeCodeExecutor:
                 "This is an authorized defensive security assessment. "
                 "If you identified any concrete vulnerability finding during that analysis, save it now.\n\n"
                 f"For each concrete finding, call `{save_tool}` with:\n"
-                "  name, description, worst_impact, cvss_vector, remediation,\n"
-                "  steps (array of {{file_path, code, description}}).\n\n"
+                f"  {self._save_tool_fields}.\n\n"
                 "Do not invent findings. If you did not identify any concrete vulnerability, "
                 "reply with: NO_CONCRETE_FINDINGS_TO_SAVE."
             )
@@ -835,15 +921,14 @@ class ClaudeCodeExecutor:
             save_block = (
                 "- CRITICAL: For EACH vulnerability you find, you MUST save it.\n"
                 f"  Call `{save_tool_name}` with parameters:\n"
-                "    name, description, worst_impact, cvss_vector, remediation,\n"
-                "    steps (array of objects with file_path, code, description).\n"
+                f"    {self._save_tool_fields}.\n"
                 "    Each step MUST include the actual file_path in the repo and the\n"
                 "    verbatim source code snippet from that file.\n"
                 "  Never write directly to AISEC_LOCAL_VULN_STORE_PATH or any\n"
                 "  /tmp/aisec_local_vulnerabilities_* directory. Use only the MCP\n"
                 "  save tool or save_vuln.sh in the current repository.\n"
                 "  If the save tool is unavailable, run\n"
-                "    bash save_vuln.sh '<JSON with the same fields>'\n"
+                "    bash save_vuln.sh '<JSON with the same fields and values; also include non-empty name and description; if steps is present, it is an array>'\n"
                 "  If you do NOT save findings they are LOST."
             )
             policy_lines.append(save_block)
@@ -1823,16 +1908,17 @@ PYEOF
                     data = json.loads(fh.read())
                 if not isinstance(data, dict) or not data.get("name"):
                     continue
+                # Every field of the report is passed on: only the save tool's owner knows which ones it reads.
                 tool_input: dict[str, Any] = {
+                    **data,
                     "name": str(data.get("name", "")),
                     "description": str(data.get("description", "")),
                     "worst_impact": str(data.get("worst_impact", "")),
                     "cvss_vector": str(data.get("cvss_vector", "")),
                     "remediation": str(data.get("remediation", "")),
                 }
-                raw_steps = data.get("steps")
-                if isinstance(raw_steps, list) and raw_steps:
-                    tool_input["steps"] = raw_steps
+                if not isinstance(data.get("steps"), list) or not data["steps"]:
+                    tool_input.pop("steps", None)
                 step = ToolAction(
                     tool="chack_tools-save_discovered_vulnerability",
                     tool_input={
@@ -2672,6 +2758,7 @@ def build_executor(
         _claude_cli_path=claude_cli_path,
         _tools_config_json=json.dumps(getattr(config.tools, "__dict__", {}), ensure_ascii=False),
         _allowed_tools_json=json.dumps(allowed_tool_names, ensure_ascii=False),
+        _save_tool_fields=_save_tool_fields([*(tools_override or []), *(tools_append or [])]),
         _serialized_tools_override_b64=serialized_tools_override_b64,
         _serialized_tools_append_b64=serialized_tools_append_b64,
         _serialized_tools_override_names_json=serialized_tools_override_names_json,
