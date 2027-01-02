@@ -305,20 +305,24 @@ def test_claude_prompt_asks_for_the_fields_of_the_given_save_tool(tmp_path, monk
         strict_json_schema=False,
         params_json_schema={"type": "object", "required": ["name", "outcome"], "properties": {
             "name": {"type": "string"},
-            "outcome": {"type": "string", "enum": ["open", "closed"]},
+            "outcome": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
             "classes": {"type": "array", "items": {"type": "string"}},
             "proof": {"anyOf": [{"type": "string"}, {
-                "type": "array", "items": {"type": "object", "properties": {"line": {"type": "integer"}}}}]},
-        }},
+                "type": "array", "items": {"$ref": "#/$defs/Proof"}}]},
+        }, "$defs": {"Proof": {"type": "object", "required": ["line"], "properties": {
+            "line": {"type": "integer"}, "source": {"type": "string", "enum": ["code", "config"]},
+        }}}},
     )
     executor = _executor("claude", "claude-opus-4-8", tools_append=[tool], anthropic_api_key="sk-ant-test")
 
     executor._compose_prompt("audit")
 
     assert (
-        "name, outcome (one of open, closed), classes (array), proof (array of objects with line). Required: name, outcome"
+        "name, outcome (one of open, closed, null), classes (array), "
+        "proof (array of objects with line, source (one of code, config). Required: line). Required: name, outcome"
         in executor._cacheable_system_prompt
     )
+    assert "also include non-empty name and description; if steps is present, it is an array" in executor._cacheable_system_prompt
 
 
 def test_claude_writes_no_save_script_without_the_save_tool(tmp_path, monkeypatch):
