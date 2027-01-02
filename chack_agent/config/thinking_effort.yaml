@@ -169,6 +169,7 @@ models:
   seed-2-0-lite: [none, minimal, low, medium, high]
   seed-2-0-mini: [none, minimal, low, medium, high]
   solar-mini-4-5: [none, minimal, low, medium, high, xhigh, max]
+  solar-mini4: [none, minimal, low, medium, high, xhigh, max]
   solar-pro4: [none, minimal, low, medium, high, xhigh, max]
   step-3-7-flash: [low, medium, high]
   step-5: [low, medium, high, xhigh, max]
