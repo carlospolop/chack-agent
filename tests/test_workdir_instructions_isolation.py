@@ -16,6 +16,7 @@ import textwrap
 import tomllib
 
 import pytest
+from agents import FunctionTool
 
 from chack_agent.backends import build_executor
 from chack_agent.backends import codex_backend
@@ -47,7 +48,7 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_backend, "_CODEX_CATALOGS", {})
 
 
-def _executor(provider: str, model: str, **credentials):
+def _executor(provider: str, model: str, tools_append=None, **credentials):
     config = ChackConfig(
         model=ModelConfig(primary=model, provider=provider),
         agent=AgentConfig(main_action="test", sub_action="test"),
@@ -59,8 +60,13 @@ def _executor(provider: str, model: str, **credentials):
         env={},
     )
     return build_executor(
-        config, system_prompt="system", max_turns=2, memory_max_messages=10, memory_reset_to_messages=5
+        config, system_prompt="system", max_turns=2, memory_max_messages=10, memory_reset_to_messages=5,
+        tools_append=tools_append,
     )
+
+
+async def _unused_tool(context, arguments):
+    return ""
 
 
 def _canary_repo(root) -> str:
@@ -290,6 +296,29 @@ def test_claude_prompt_explains_the_save_script(tmp_path, monkeypatch):
     executor._compose_prompt("audit")
 
     assert "bash save_vuln.sh" in executor._cacheable_system_prompt
+
+
+def test_claude_prompt_asks_for_the_fields_of_the_given_save_tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_PATH", str(tmp_path / "claude"))
+    tool = FunctionTool(
+        name="save_discovered_vulnerability", description="Save a finding", on_invoke_tool=_unused_tool,
+        strict_json_schema=False,
+        params_json_schema={"type": "object", "required": ["name", "outcome"], "properties": {
+            "name": {"type": "string"},
+            "outcome": {"type": "string", "enum": ["open", "closed"]},
+            "classes": {"type": "array", "items": {"type": "string"}},
+            "proof": {"anyOf": [{"type": "string"}, {
+                "type": "array", "items": {"type": "object", "properties": {"line": {"type": "integer"}}}}]},
+        }},
+    )
+    executor = _executor("claude", "claude-opus-4-8", tools_append=[tool], anthropic_api_key="sk-ant-test")
+
+    executor._compose_prompt("audit")
+
+    assert (
+        "name, outcome (one of open, closed), classes (array), proof (array of objects with line). Required: name, outcome"
+        in executor._cacheable_system_prompt
+    )
 
 
 def test_claude_writes_no_save_script_without_the_save_tool(tmp_path, monkeypatch):

@@ -419,6 +419,40 @@ def _claude_supported_effort_levels(cli_path: str) -> frozenset[str]:
     return levels or fallback
 
 
+_DEFAULT_SAVE_TOOL_FIELDS = (
+    "name, description, worst_impact, cvss_vector, remediation, steps (array of objects with file_path, code, description)"
+)
+
+
+def _described_fields(schema: dict[str, Any]) -> str:
+    """The schema's field names in order, with closed value sets and the fields of nested objects."""
+    described = []
+    for name, field in (schema.get("properties") or {}).items():
+        options = [option for key in ("anyOf", "oneOf") for option in field.get(key) or []]
+        field = next((option for option in options if option.get("type") in ("array", "object")), field)
+        items = field.get("items") or {}
+        if field.get("enum"):
+            name += f" (one of {', '.join(map(str, field['enum']))})"
+        elif items.get("properties"):
+            name += f" (array of objects with {_described_fields(items)})"
+        elif field.get("type") == "array":
+            name += " (array)"
+        elif field.get("properties"):
+            name += f" (object with {_described_fields(field)})"
+        described.append(name)
+    return ", ".join(described)
+
+
+def _save_tool_fields(tools: list[Any]) -> str:
+    """What a report holds, by the save tool's own schema: the script fallback must ask for the same fields."""
+    for tool in tools:
+        schema = getattr(tool, "params_json_schema", None)
+        if getattr(tool, "name", "") == "save_discovered_vulnerability" and isinstance(schema, dict) and schema.get("properties"):
+            required = ", ".join(schema.get("required") or [])
+            return _described_fields(schema) + (f". Required: {required}" if required else "")
+    return _DEFAULT_SAVE_TOOL_FIELDS
+
+
 @dataclass
 class ToolAction:
     tool: str
@@ -479,6 +513,7 @@ class ClaudeCodeExecutor:
     _max_tools_used: int
     _require_task_steps_manager_init_first: bool
     _output_schema_json: str
+    _save_tool_fields: str = _DEFAULT_SAVE_TOOL_FIELDS
     _native_task_planning_backend: str = ""
     _require_native_plan_first: bool = False
     _output_schema_name: str = "output_schema"
@@ -561,8 +596,7 @@ class ClaudeCodeExecutor:
                 "This is an authorized defensive security assessment. "
                 "If you identified any concrete vulnerability finding during that analysis, save it now.\n\n"
                 f"For each concrete finding, call `{save_tool}` with:\n"
-                "  name, description, worst_impact, cvss_vector, remediation,\n"
-                "  steps (array of {{file_path, code, description}}).\n\n"
+                f"  {self._save_tool_fields}.\n\n"
                 "Do not invent findings. If you did not identify any concrete vulnerability, "
                 "reply with: NO_CONCRETE_FINDINGS_TO_SAVE."
             )
@@ -835,15 +869,14 @@ class ClaudeCodeExecutor:
             save_block = (
                 "- CRITICAL: For EACH vulnerability you find, you MUST save it.\n"
                 f"  Call `{save_tool_name}` with parameters:\n"
-                "    name, description, worst_impact, cvss_vector, remediation,\n"
-                "    steps (array of objects with file_path, code, description).\n"
+                f"    {self._save_tool_fields}.\n"
                 "    Each step MUST include the actual file_path in the repo and the\n"
                 "    verbatim source code snippet from that file.\n"
                 "  Never write directly to AISEC_LOCAL_VULN_STORE_PATH or any\n"
                 "  /tmp/aisec_local_vulnerabilities_* directory. Use only the MCP\n"
                 "  save tool or save_vuln.sh in the current repository.\n"
                 "  If the save tool is unavailable, run\n"
-                "    bash save_vuln.sh '<JSON with the same fields>'\n"
+                "    bash save_vuln.sh '<JSON with the same fields and values, steps as an array>'\n"
                 "  If you do NOT save findings they are LOST."
             )
             policy_lines.append(save_block)
@@ -1823,16 +1856,17 @@ PYEOF
                     data = json.loads(fh.read())
                 if not isinstance(data, dict) or not data.get("name"):
                     continue
+                # Every field of the report is passed on: only the save tool's owner knows which ones it reads.
                 tool_input: dict[str, Any] = {
+                    **data,
                     "name": str(data.get("name", "")),
                     "description": str(data.get("description", "")),
                     "worst_impact": str(data.get("worst_impact", "")),
                     "cvss_vector": str(data.get("cvss_vector", "")),
                     "remediation": str(data.get("remediation", "")),
                 }
-                raw_steps = data.get("steps")
-                if isinstance(raw_steps, list) and raw_steps:
-                    tool_input["steps"] = raw_steps
+                if not isinstance(data.get("steps"), list) or not data["steps"]:
+                    tool_input.pop("steps", None)
                 step = ToolAction(
                     tool="chack_tools-save_discovered_vulnerability",
                     tool_input={
@@ -2672,6 +2706,7 @@ def build_executor(
         _claude_cli_path=claude_cli_path,
         _tools_config_json=json.dumps(getattr(config.tools, "__dict__", {}), ensure_ascii=False),
         _allowed_tools_json=json.dumps(allowed_tool_names, ensure_ascii=False),
+        _save_tool_fields=_save_tool_fields([*(tools_override or []), *(tools_append or [])]),
         _serialized_tools_override_b64=serialized_tools_override_b64,
         _serialized_tools_append_b64=serialized_tools_append_b64,
         _serialized_tools_override_names_json=serialized_tools_override_names_json,
