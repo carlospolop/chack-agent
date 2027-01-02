@@ -303,26 +303,40 @@ def test_claude_prompt_asks_for_the_fields_of_the_given_save_tool(tmp_path, monk
     tool = FunctionTool(
         name="save_discovered_vulnerability", description="Save a finding", on_invoke_tool=_unused_tool,
         strict_json_schema=False,
-        params_json_schema={"type": "object", "required": ["name", "outcome"], "properties": {
+        params_json_schema={"type": "object", "description": "prose omitted from the prompt", "required": ["name", "outcome"], "properties": {
             "name": {"type": "string"},
+            "description": {"type": "string", "description": "field prose omitted too"},
             "outcome": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
             "classes": {"type": "array", "items": {"type": "string"}},
             "proof": {"anyOf": [{"type": "string"}, {
-                "type": "array", "items": {"$ref": "#/$defs/Proof"}}]},
-        }, "$defs": {"Proof": {"type": "object", "required": ["line"], "properties": {
-            "line": {"type": "integer"}, "source": {"type": "string", "enum": ["code", "config"]},
-        }}}},
+                "type": "array", "items": {"$ref": "#/$defs/ProofAlias"}}]},
+            "location": {"anyOf": [
+                {"type": "object", "required": ["file"], "properties": {"file": {"type": "string"}}},
+                {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
+            ]},
+        }, "$defs": {
+            "ProofAlias": {"$ref": "#/$defs/Proof"},
+            "Proof": {"type": "object", "required": ["line"], "properties": {
+                "line": {"type": "integer"}, "source": {"type": "string", "enum": ["code", "config"]},
+            }},
+        }},
     )
     executor = _executor("claude", "claude-opus-4-8", tools_append=[tool], anthropic_api_key="sk-ant-test")
 
     executor._compose_prompt("audit")
 
-    assert (
-        "name, outcome (one of open, closed, null), classes (array), "
-        "proof (array of objects with line, source (one of code, config). Required: line). Required: name, outcome"
-        in executor._cacheable_system_prompt
-    )
-    assert "also include non-empty name and description; if steps is present, it is an array" in executor._cacheable_system_prompt
+    prompt = executor._cacheable_system_prompt
+    assert "fields and values matching this JSON Schema:" in prompt
+    assert '"required":["name","outcome"]' in prompt
+    assert '"description":{"type":"string"}' in prompt
+    assert '"outcome":{"anyOf":[{"type":"string","enum":["open","closed"]},{"type":"null"}]}' in prompt
+    assert '"proof":{"anyOf":[{"type":"string"},{"type":"array","items":{"$ref":"#/$defs/ProofAlias"}}]}' in prompt
+    assert '"location":{"anyOf":[{"type":"object","required":["file"]' in prompt
+    assert '{"type":"object","required":["url"]' in prompt
+    assert '"ProofAlias":{"$ref":"#/$defs/Proof"}' in prompt
+    assert "prose omitted from the prompt" not in prompt
+    assert "field prose omitted too" not in prompt
+    assert "also include non-empty name and description; if steps is present, it is an array" in prompt
 
 
 def test_claude_writes_no_save_script_without_the_save_tool(tmp_path, monkeypatch):

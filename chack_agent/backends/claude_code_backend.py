@@ -424,161 +424,84 @@ _DEFAULT_SAVE_TOOL_FIELDS = (
 )
 
 
-def _schema_variants(
-    schema: Any,
-    root_schema: dict[str, Any],
-    seen_refs: frozenset[str] = frozenset(),
-) -> list[dict[str, Any]]:
-    """Return this schema and its local-ref/composition variants."""
-    if not isinstance(schema, dict):
-        return []
-    resolved = schema
-    ref = schema.get("$ref")
-    if isinstance(ref, str) and ref.startswith("#/") and ref not in seen_refs:
-        target: Any = root_schema
-        try:
-            for part in ref[2:].split("/"):
-                target = target[part.replace("~1", "/").replace("~0", "~")]
-        except (KeyError, TypeError):
-            target = None
-        if isinstance(target, dict):
-            resolved = {
-                **target,
-                **{key: value for key, value in schema.items() if key != "$ref"},
-            }
-            seen_refs = seen_refs | {ref}
+def _schema_contract(schema: dict[str, Any]) -> str:
+    """Return a compact validation contract without schema prose annotations."""
+    annotation_keys = {"description", "title", "examples", "$comment"}
+    schema_maps = {
+        "$defs",
+        "definitions",
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+    }
+    schema_lists = {"allOf", "anyOf", "oneOf", "prefixItems"}
+    schema_values = {
+        "additionalItems",
+        "additionalProperties",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "items",
+        "not",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    }
 
-    variants = [resolved]
-    for keyword in ("anyOf", "oneOf", "allOf"):
-        for option in resolved.get(keyword) or []:
-            variants.extend(_schema_variants(option, root_schema, seen_refs))
-    return variants
-
-
-def _combined_object_schema(variants: list[dict[str, Any]]) -> dict[str, Any]:
-    """Combine the named fields exposed by object variants for a prompt summary."""
-    properties: dict[str, Any] = {}
-    required: list[str] = []
-    for variant in variants:
-        variant_properties = variant.get("properties")
-        if isinstance(variant_properties, dict):
-            for name, field in variant_properties.items():
-                properties[name] = (
-                    {"anyOf": [properties[name], field]}
-                    if name in properties
-                    else field
-                )
-        for name in variant.get("required") or []:
-            if isinstance(name, str) and name not in required:
-                required.append(name)
-    return {"properties": properties, "required": required}
-
-
-def _described_fields(
-    schema: dict[str, Any],
-    root_schema: dict[str, Any] | None = None,
-    *,
-    include_required: bool = False,
-    depth: int = 0,
-) -> str:
-    """Summarize field names, closed values, nested objects and required names."""
-    root_schema = root_schema or schema
-    object_schema = _combined_object_schema(_schema_variants(schema, root_schema))
-    described = []
-    for name, field in object_schema["properties"].items():
-        variants = _schema_variants(field, root_schema)
-        enum_values: list[Any] = []
-        enum_keys: set[str] = set()
-        for variant in variants:
-            values = (
-                variant.get("enum")
-                if isinstance(variant.get("enum"), list)
-                else []
-            )
-            if "const" in variant:
-                values = [*values, variant["const"]]
-            for value in values:
-                key = json.dumps(value, ensure_ascii=False, sort_keys=True)
-                if key not in enum_keys:
-                    enum_keys.add(key)
-                    enum_values.append(value)
-
-        open_scalar_variant = any(
-            not variant.get("enum")
-            and "const" not in variant
-            and not any(
-                variant.get(keyword) for keyword in ("anyOf", "oneOf", "allOf")
-            )
-            and variant.get("type") not in ("null", "array", "object")
-            and "items" not in variant
-            and "properties" not in variant
-            for variant in variants
-        )
-        if enum_values and not open_scalar_variant:
-            if (
-                any(variant.get("type") == "null" for variant in variants)
-                and "null" not in enum_keys
-            ):
-                enum_values.append(None)
-            values_text = ", ".join(
-                "null" if value is None else str(value) for value in enum_values
-            )
-            described.append(f"{name} (one of {values_text})")
-            continue
-
-        array_variants = [
-            variant
-            for variant in variants
-            if variant.get("type") == "array" or "items" in variant
-        ]
-        if array_variants:
-            item_variants = [
-                item_variant
-                for variant in array_variants
-                for item_variant in _schema_variants(
-                    variant.get("items"), root_schema
-                )
-            ]
-            item_schema = _combined_object_schema(item_variants)
-            if item_schema["properties"] and depth < 8:
-                nested = _described_fields(
-                    item_schema,
-                    root_schema,
-                    include_required=True,
-                    depth=depth + 1,
-                )
-                name += f" (array of objects with {nested})"
+    def strip_annotations(value: Any) -> Any:
+        if isinstance(value, list):
+            return [strip_annotations(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        stripped: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in annotation_keys:
+                continue
+            if key in schema_maps and isinstance(item, dict):
+                stripped[key] = {
+                    name: strip_annotations(child)
+                    for name, child in item.items()
+                }
+            elif key in schema_lists and isinstance(item, list):
+                stripped[key] = [strip_annotations(child) for child in item]
+            elif key in schema_values:
+                stripped[key] = strip_annotations(item)
+            elif key == "dependencies" and isinstance(item, dict):
+                stripped[key] = {
+                    name: strip_annotations(child)
+                    if isinstance(child, dict)
+                    else child
+                    for name, child in item.items()
+                }
             else:
-                name += " (array)"
-        else:
-            nested_schema = _combined_object_schema(variants)
-            if nested_schema["properties"] and depth < 8:
-                nested = _described_fields(
-                    nested_schema,
-                    root_schema,
-                    include_required=True,
-                    depth=depth + 1,
-                )
-                name += f" (object with {nested})"
-        described.append(name)
+                # Values of enum/const/default and extension keywords are data,
+                # not schema nodes; preserve them byte-for-byte semantically.
+                stripped[key] = item
+        return stripped
 
-    result = ", ".join(described)
-    if include_required and object_schema["required"]:
-        result += f". Required: {', '.join(object_schema['required'])}"
-    return result
+    try:
+        return json.dumps(
+            strip_annotations(schema),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError):
+        return ""
 
 
 def _save_tool_fields(tools: list[Any]) -> str:
-    """What a report holds, by the save tool's own schema: the script fallback must ask for the same fields."""
+    """Describe report inputs from the save tool's JSON Schema contract."""
     for tool in tools:
         schema = getattr(tool, "params_json_schema", None)
         if (
             getattr(tool, "name", "") == "save_discovered_vulnerability"
             and isinstance(schema, dict)
         ):
-            described = _described_fields(schema, include_required=True)
-            if described:
-                return described
+            contract = _schema_contract(schema)
+            if contract:
+                return f"fields and values matching this JSON Schema: {contract}"
     return _DEFAULT_SAVE_TOOL_FIELDS
 
 
