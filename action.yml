@@ -137,6 +137,10 @@ inputs:
     description: "Anthropic API key alias (optional, prefer env CLAUDE_API_KEY)"
     required: false
     default: ""
+  claude_access_token:
+    description: "Claude subscription OAuth token (optional, prefer env CLAUDE_CODE_OAUTH_TOKEN; used first for provider=claude)"
+    required: false
+    default: ""
   kimi_api_key:
     description: "Kimi API key (optional, prefer env KIMI_API_KEY)"
     required: false
@@ -207,6 +211,7 @@ runs:
         INPUT_GOOGLE_API_KEY: ${{ inputs.google_api_key }}
         INPUT_ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key }}
         INPUT_CLAUDE_API_KEY: ${{ inputs.claude_api_key }}
+        INPUT_CLAUDE_ACCESS_TOKEN: ${{ inputs.claude_access_token }}
         INPUT_KIMI_API_KEY: ${{ inputs.kimi_api_key }}
         INPUT_QWEN_API_KEY: ${{ inputs.qwen_api_key }}
         INPUT_QWEN_BASE_URL: ${{ inputs.qwen_base_url }}

@@ -153,12 +153,21 @@ def main() -> None:
         or os.environ.get("INPUT_ANTHROPIC_API_KEY", "")
         or os.environ.get("INPUT_CLAUDE_API_KEY", "")
     )
+    claude_access_token = (
+        os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+        or os.environ.get("CLAUDE_ACCESS_TOKEN", "")
+        or os.environ.get("INPUT_CLAUDE_ACCESS_TOKEN", "")
+    ).strip()
+    if claude_access_token:
+        # Config and the Claude backend read the subscription token from env.
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = claude_access_token
     try:
         provider = resolve_backend_alias(
             os.environ.get("INPUT_PROVIDER", "DEFAULT_BACKEND").strip() or "DEFAULT_BACKEND",
             openai_api_key=openai_api_key,
             codex_access_token=codex_access_token,
             anthropic_api_key=anthropic_api_key,
+            claude_access_token=claude_access_token,
             openrouter_api_key=openrouter_api_key,
         ).strip() or "codex"
     except ValueError as exc:
@@ -186,9 +195,9 @@ def main() -> None:
         elif os.environ.get("INPUT_CLAUDE_API_KEY"):
             os.environ["ANTHROPIC_API_KEY"] = os.environ.get("INPUT_CLAUDE_API_KEY", "")
 
-    if provider in {"claude", "claude-code", "claude_code", "anthropic"} and not anthropic_api_key:
+    if provider in {"claude", "claude-code", "claude_code", "anthropic"} and not anthropic_api_key and not claude_access_token:
         raise SystemExit(
-            "ANTHROPIC_API_KEY or CLAUDE_API_KEY is required for provider=claude"
+            "CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY or CLAUDE_API_KEY is required for provider=claude"
         )
 
     tools_overrides = _load_json("INPUT_TOOLS_CONFIG_JSON")
